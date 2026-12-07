@@ -85,19 +85,6 @@ public sealed partial class GameplayHud : Control
         _pauseButton = null;
     }
 
-    public override void _UnhandledKeyInput(InputEvent @event)
-    {
-        if (@event is not InputEventKey { Pressed: true, Echo: false } keyEvent ||
-            keyEvent.Keycode != Key.Escape ||
-            _captureOwned)
-        {
-            return;
-        }
-
-        GetViewport().SetInputAsHandled();
-        EventChannel.Emit<PauseRequestedEvent>();
-    }
-
     private void OnPausePressed()
     {
         _pauseButton!.ReleaseFocus();

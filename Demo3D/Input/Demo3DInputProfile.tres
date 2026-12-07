@@ -6,7 +6,6 @@
 [ext_resource type="Resource" path="res://Demo3D/Input/Move.tres" id="4_move"]
 [ext_resource type="Resource" path="res://Demo3D/Input/Look.tres" id="5_look"]
 [ext_resource type="Resource" path="res://Demo3D/Input/Jump.tres" id="6_jump"]
-[ext_resource type="Resource" path="res://Demo3D/Input/ReleasePointer.tres" id="7_release"]
 [ext_resource type="Resource" uid="uid://y7ctbslaibyj" path="res://Demo3D/Input/GameplayContext.tres" id="8_gameplay"]
 [ext_resource type="Resource" path="res://Demo3D/Input/ResultContext.tres" id="9_result"]
 [ext_resource type="Script" uid="uid://d0gt5myw54f3n" path="res://addons/godo_framework/Integrations/GuideInput/Runtime/GuideInputBindingDefinition.cs" id="10_binding_definition"]
@@ -26,11 +25,6 @@ GuideActionResource = ExtResource("5_look")
 script = ExtResource("2_action_binding")
 ActionId = "gameplay.jump"
 GuideActionResource = ExtResource("6_jump")
-
-[sub_resource type="Resource" id="ReleasePointerBinding"]
-script = ExtResource("2_action_binding")
-ActionId = "gameplay.release_pointer"
-GuideActionResource = ExtResource("7_release")
 
 [sub_resource type="Resource" id="MoveForwardBinding"]
 script = ExtResource("10_binding_definition")
@@ -109,6 +103,6 @@ GuideContextResource = ExtResource("9_result")
 
 [resource]
 script = ExtResource("1_profile")
-Actions = [SubResource("MoveBinding"), SubResource("LookBinding"), SubResource("JumpBinding"), SubResource("ReleasePointerBinding")]
+Actions = [SubResource("MoveBinding"), SubResource("LookBinding"), SubResource("JumpBinding")]
 Contexts = [SubResource("MenuBinding"), SubResource("GameplayBinding"), SubResource("ResultBinding")]
 Bindings = [SubResource("MoveForwardBinding"), SubResource("MoveBackwardBinding"), SubResource("MoveLeftBinding"), SubResource("MoveRightBinding"), SubResource("MoveGamepadBinding"), SubResource("LookMouseBinding"), SubResource("LookGamepadBinding"), SubResource("JumpPrimaryBinding"), SubResource("JumpGamepadBinding")]

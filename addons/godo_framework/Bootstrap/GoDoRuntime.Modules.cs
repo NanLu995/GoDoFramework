@@ -37,8 +37,8 @@ public sealed partial class GoDoRuntime : Node
             static runtime => Services.Register<IUiService>(runtime._uiService!),
             static runtime => StopService<IUiService, UiService>(ref runtime._uiService)),
         new(ShutdownOrder.Save,
-            static runtime => Services.Register<ISaveService>(runtime._saveService = new SaveService()),
-            static runtime => StopService<ISaveService, SaveService>(ref runtime._saveService)),
+            static runtime => runtime.RegisterSaveServices(),
+            static runtime => runtime.StopSaveServices()),
         new(ShutdownOrder.Settings,
             static runtime => Services.Register<ISettingsService>(runtime._settingsService = new SettingsService(
                 runtime._audioService!, runtime._saveService!, runtime._localizationService!)),
@@ -72,15 +72,37 @@ public sealed partial class GoDoRuntime : Node
         TService? instance = service;
         try
         {
-            if (instance is null || instance is GodotObject node && !IsInstanceValid(node))
-                return;
-
-            shutdown?.Invoke(instance);
-            Services.Unregister<TContract>(instance);
+            if (instance is not null && (instance is not GodotObject node || IsInstanceValid(node)))
+                shutdown?.Invoke(instance);
         }
         finally
         {
             service = null;
+            if (instance is not null)
+                Services.Unregister<TContract>(instance);
+        }
+    }
+
+    private void RegisterSaveServices()
+    {
+        _saveService = new SaveService();
+        Services.Register<ISaveService>(_saveService);
+        Services.Register<ISaveMigrationService>(_saveService.Migration);
+    }
+
+    private void StopSaveServices()
+    {
+        try
+        {
+            if (_saveService is { } save)
+            {
+                save.Migration.Shutdown();
+                Services.Unregister<ISaveMigrationService>(save.Migration);
+            }
+        }
+        finally
+        {
+            StopService<ISaveService, SaveService>(ref _saveService);
         }
     }
 

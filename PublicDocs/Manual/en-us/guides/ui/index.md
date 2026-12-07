@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/ui/index.md
-translation_source_hash: sha256:aff055cbb081abf9aece7618a9aa1e0fb5e370da0ae71fb27000ee4b47061d46
+translation_source_hash: sha256:3c4653a62ee07335d93b14a092a9196974ffbc0e60546c9be2daa07400e574d8
 ---
 
 # UI: manage screen interfaces and back order
@@ -10,6 +10,14 @@ translation_source_hash: sha256:aff055cbb081abf9aece7618a9aa1e0fb5e370da0ae71fb2
 The flow or coordinator that opens a view closes it. Do not use external `QueueFree()` to bypass service state. Async opening can be cancelled before instantiation, but cannot cancel shared ResourceHub loading; all UI operations are main-thread, non-frame work.
 
 See the [UI and Audio workflow](../ui-and-audio/index.md) for layers, focus, and recovery.
+
+When the top view closes or a cached view reopens, the framework restores focus only to a control that can still receive it. If the previous button was disabled, hidden, or freed, have the view choose an available control for keyboard and controller navigation.
+
+## Close a menu when its procedure ends
+
+In Demo3D's `MainMenuProcedure.EnterAsync`, `ui` comes from the current `ProcedureContext`. After opening the main menu, register the returned scope with the procedure. When the game moves to the next procedure, the framework disposes the scope and closes the menu.
+
+<!-- demo3d-main-menu-ui-scope -->
 
 ## Capability map
 

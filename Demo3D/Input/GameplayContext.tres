@@ -16,7 +16,6 @@
 [ext_resource type="Resource" path="res://Demo3D/Input/Move.tres" id="14_move"]
 [ext_resource type="Resource" path="res://Demo3D/Input/Look.tres" id="15_look"]
 [ext_resource type="Resource" path="res://Demo3D/Input/Jump.tres" id="16_jump"]
-[ext_resource type="Resource" path="res://Demo3D/Input/ReleasePointer.tres" id="17_release"]
 
 [sub_resource type="Resource" id="MoveForwardInput"]
 script = ExtResource("4_key")
@@ -149,20 +148,7 @@ script = ExtResource("2_action_mapping")
 action = ExtResource("16_jump")
 input_mappings = Array[ExtResource("3_input_mapping")]([SubResource("JumpKeyMapping"), SubResource("JumpJoyMapping")])
 
-[sub_resource type="Resource" id="ReleasePointerInput"]
-script = ExtResource("4_key")
-key = 4194305
-
-[sub_resource type="Resource" id="ReleasePointerInputMapping"]
-script = ExtResource("3_input_mapping")
-input = SubResource("ReleasePointerInput")
-
-[sub_resource type="Resource" id="ReleasePointerActionMapping"]
-script = ExtResource("2_action_mapping")
-action = ExtResource("17_release")
-input_mappings = Array[ExtResource("3_input_mapping")]([SubResource("ReleasePointerInputMapping")])
-
 [resource]
 script = ExtResource("1_context")
 display_name = "Demo3D Gameplay"
-mappings = Array[ExtResource("2_action_mapping")]([SubResource("MoveActionMapping"), SubResource("LookActionMapping"), SubResource("JumpActionMapping"), SubResource("ReleasePointerActionMapping")])
+mappings = Array[ExtResource("2_action_mapping")]([SubResource("MoveActionMapping"), SubResource("LookActionMapping"), SubResource("JumpActionMapping")])

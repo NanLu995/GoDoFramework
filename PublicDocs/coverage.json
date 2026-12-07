@@ -167,7 +167,7 @@
     "procedure": {
       "contract": "addons/godo_framework/Runtime/Procedure/USAGE.md",
       "status": "documented",
-      "reason": "教程和功能指南已覆盖首次进入、请求切换、业务数据传递、并发拒绝、进入/退出失败状态、显式恢复、取消、Debugger 当前切换耗时和场景/UI/音频/Input 协调；仍等待流程栈等未来复杂状态能力。",
+      "reason": "教程和功能指南已覆盖首次进入、请求切换、业务数据传递、并发拒绝、进入/退出失败状态、显式恢复、取消、关闭失败诊断、Debugger 当前切换耗时和场景/UI/音频/Input 协调；仍等待流程栈等未来复杂状态能力。",
       "manual_pages": [
         "getting-started/first-procedure.md",
         "getting-started/first-scene.md",
@@ -177,10 +177,11 @@
         "getting-started/save-progress-and-settings.md",
         "guides/input/index.md",
         "guides/procedure-recovery/index.md",
+        "troubleshooting/index.md",
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:33158acd56d1704617cb79230c40ff8046d6c8fc525978a448dbed00e650bebd"
+      "reviewed_contract_hash": "sha256:7df08b74b2950a11155592f71a0c134c765f5450a1b97ad687ab780f6c3658df"
     },
     "state-machine": {
       "contract": "addons/godo_framework/Runtime/StateMachine/USAGE.md",
@@ -206,13 +207,13 @@
     "save": {
       "contract": "addons/godo_framework/Runtime/Save/USAGE.md",
       "status": "documented",
-      "reason": "教程和功能指南已覆盖业务 Codec、版本迁移、稳定槽位、多槽位 UI、NotFound、删除、备份恢复、损坏策略、里程碑保存和 Payload 边界；仍等待云存档与加密未来扩展。",
+      "reason": "教程和功能指南已覆盖业务 Codec、迁移预演与确认、过期重试、专用迁移备份与恢复、稳定槽位、多槽位 UI、NotFound、删除、普通备份恢复、损坏策略、里程碑保存和 Payload 边界；仍等待云存档与加密未来扩展。",
       "manual_pages": [
         "getting-started/save-progress-and-settings.md",
         "guides/save-settings-localization/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:e67e1776591f073a8f6e03a8b73fc55cd90be92c99673185d3b08db9c805a05b"
+      "reviewed_contract_hash": "sha256:c041ea404ea78884b3fdd87b520de9fa49e2247c5d63382ba3235a3a8bea5cec"
     },
     "scene": {
       "contract": "addons/godo_framework/Runtime/Scene/USAGE.md",
@@ -259,10 +260,11 @@
         "getting-started/switch-procedures.md",
         "getting-started/localize-game-text.md",
         "guides/ui-and-audio/index.md",
+        "guides/ui/index.md",
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:88e220027834469b1ce615d12b0cd879026ada048e4170ccdff20d3a07cf0ba0"
+      "reviewed_contract_hash": "sha256:6f96978a46ec323bb17a5b86ba8a9c212d2b41d826df00c9f6d8a8e89d53c998"
     },
     "data-table-runtime": {
       "contract": "addons/godo_framework/Runtime/DataTable/USAGE.md",

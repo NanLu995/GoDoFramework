@@ -16,6 +16,14 @@
 
 层级、焦点、失败恢复和与音频协作的完整示例见[UI 与 Audio 工作流](../ui-and-audio/index.md)。
 
+关闭顶部界面或重新打开缓存界面时，框架只恢复仍可聚焦的控件。原按钮已禁用、隐藏或释放时，在界面逻辑里为键盘和手柄选择一个可用控件。
+
+## 让菜单界面随流程关闭
+
+在 Demo3D 的 `MainMenuProcedure.EnterAsync` 中，`ui` 来自当前 `ProcedureContext`。打开主菜单后，把返回的作用域交给流程管理。切换到下一流程时，框架会释放作用域并关闭菜单。
+
+<!-- demo3d-main-menu-ui-scope -->
+
 ## 能力全景图
 
 <div class="godo-capability-list">

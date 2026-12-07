@@ -143,6 +143,7 @@ Procedure 模块本身不直接依赖 Scene、UI、Audio、Save 等具体服务�
 - 当前切换失败时，流程边界内产生但尚未执行的 `RequestChange` 会被丢弃，不会泄漏到下一次恢复切换。
 - Context 请求执行失败会通过 ErrorHub 报告，并在状态复位后触发 `RequestedChangeFailed`；订阅者可以选择明确恢复目标。
 - GoDoRuntime 关闭期间尚未完成的切换以 `ProcedureChangeException` 结束，内部异常为 `OperationCanceledException`，且不会重新写回 `Current`。
+- 关闭时 `LifetimeToken` 的取消回调抛出异常，GoDoRuntime 会以 `Shutdown/Procedure` 为上下文报告异常，然后继续清理其余服务。
 - `Name` 读取失败或返回空白时，异常和 Debug 诊断使用流程类型名作为回退。
 
 Procedure 不会静默吞掉异常，也不会自动回滚旧流程。需要复杂恢复策略时，应由业务层明确处理。

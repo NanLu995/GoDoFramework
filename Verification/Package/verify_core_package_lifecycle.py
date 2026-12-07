@@ -158,8 +158,14 @@ public sealed partial class CoreSmoke : Node
             saves.Delete(HistoricalSlot);
             saves.Delete(SettingsSlot);
         }
+        else
+        {
+            VerifyHistoricalMigration(saves);
+        }
         GD.Print("[CorePackageLifecycle] HISTORICAL DATA READ PASS");
     }
+
+    static partial void VerifyHistoricalMigration(ISaveService saves);
 
     private sealed class Utf8Codec : ISaveCodec<string>
     {
@@ -167,6 +173,64 @@ public sealed partial class CoreSmoke : Node
 
         public string Decode(ReadOnlySpan<byte> payload, int dataVersion) =>
             Encoding.UTF8.GetString(payload);
+    }
+}
+"""
+
+CORE_MIGRATION_SCRIPT = """using System;
+using System.IO;
+using System.Text;
+using Godot;
+using GoDo;
+
+public sealed partial class CoreSmoke
+{
+    static partial void VerifyHistoricalMigration(ISaveService saves)
+    {
+        string primary = ProjectSettings.GlobalizePath($"user://saves/{HistoricalSlot.Value}.gdsave");
+        byte[] original = File.ReadAllBytes(primary);
+        ISaveMigrationService migration = Services.Get<ISaveMigrationService>();
+        var codec = new UpgradeCodec();
+        PreparedSaveMigration<UpgradedData> preview = migration.PrepareMigration(HistoricalSlot, 8, codec)
+            ?? throw new InvalidOperationException("Expected a historical migration preview.");
+
+        if (preview.SourceVersion != 7 || preview.TargetVersion != 8 ||
+            preview.Value != new UpgradedData(HistoricalPayload, 1) ||
+            !original.AsSpan().SequenceEqual(File.ReadAllBytes(primary)))
+        {
+            throw new InvalidOperationException("The historical migration preview is incorrect or wrote the slot.");
+        }
+
+        migration.CommitMigration(preview);
+        SaveLoadResult<UpgradedData> upgraded = saves.Load(HistoricalSlot, codec);
+        if (upgraded.DataVersion != 8 || upgraded.Value != new UpgradedData(HistoricalPayload, 1) ||
+            !original.AsSpan().SequenceEqual(File.ReadAllBytes(primary + ".migration.bak")))
+        {
+            throw new InvalidOperationException("The historical slot did not migrate with its original bytes preserved.");
+        }
+
+        migration.RestoreMigrationBackup(HistoricalSlot);
+        if (!original.AsSpan().SequenceEqual(File.ReadAllBytes(primary)))
+            throw new InvalidOperationException("Restoring the historical slot changed its original bytes.");
+
+        GD.Print("[CorePackageLifecycle] HISTORICAL MIGRATION PASS");
+    }
+
+    private sealed record UpgradedData(string Label, int SessionCount);
+
+    private sealed class UpgradeCodec : ISaveCodec<UpgradedData>
+    {
+        public byte[] Encode(UpgradedData value) => Encoding.UTF8.GetBytes($"{value.SessionCount}|{value.Label}");
+
+        public UpgradedData Decode(ReadOnlySpan<byte> payload, int dataVersion)
+        {
+            string text = Encoding.UTF8.GetString(payload);
+            if (dataVersion == 7)
+                return new UpgradedData(text, 1);
+
+            string[] fields = text.Split('|', count: 2);
+            return new UpgradedData(fields[1], int.Parse(fields[0]));
+        }
     }
 }
 """
@@ -745,6 +809,8 @@ def verify_lifecycle(project_root: Path, godot_path: Path, timeout: int) -> None
     replace_framework_directory(archive_path, project_root)
     if legacy_file.exists():
         raise RuntimeError("完整替换后旧版本残留文件仍然存在。")
+    migration_script = project_root / "CoreSmoke.Migration.cs"
+    migration_script.write_text(CORE_MIGRATION_SCRIPT, encoding="utf-8")
     build_project(project_root)
     run_probe(project_root, godot_path, "health", timeout)
     (project_root / "upgrade-mode.txt").write_text("read", encoding="utf-8")
@@ -752,7 +818,7 @@ def verify_lifecycle(project_root: Path, godot_path: Path, timeout: int) -> None
         project_root,
         godot_path,
         "res://CoreSmoke.tscn",
-        "[CorePackageLifecycle] HISTORICAL DATA READ PASS",
+        "[CorePackageLifecycle] HISTORICAL MIGRATION PASS",
         timeout,
     )
 
@@ -786,6 +852,7 @@ def verify_lifecycle(project_root: Path, godot_path: Path, timeout: int) -> None
 
     (project_root / "CoreSmoke.cs").unlink()
     (project_root / "CoreSmoke.tscn").unlink()
+    migration_script.unlink()
     remove_framework_directory(project_root)
     if framework_root.exists():
         raise RuntimeError("移除阶段结束后框架目录仍然存在。")

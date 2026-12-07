@@ -34,9 +34,9 @@ public interface ISaveService
     /// <exception cref="System.InvalidOperationException">当前不在 Godot 主线程，或 GoDoRuntime 尚未初始化。</exception>
     bool Exists(SaveSlot slot);
 
-    /// <summary>尝试删除正式文件、备份和临时文件；任一失败时不会恢复已经删除的文件。</summary>
+    /// <summary>尝试删除正式档、普通备份、迁移备份及各自的临时文件；任一失败时保留已经完成的删除结果。</summary>
     /// <param name="slot">通过 <see cref="SaveSlot.Create"/> 创建的有效槽位。</param>
-    /// <returns>至少删除一个文件时为 <see langword="true"/>；三类文件都不存在时为 <see langword="false"/>。</returns>
+    /// <returns>至少删除一个槽位文件时为 <see langword="true"/>；所有槽位文件均不存在时为 <see langword="false"/>。</returns>
     /// <exception cref="System.ArgumentException"><paramref name="slot"/> 未通过 <see cref="SaveSlot.Create"/> 初始化。</exception>
     /// <exception cref="System.InvalidOperationException">当前不在 Godot 主线程，或 GoDoRuntime 尚未初始化。</exception>
     /// <exception cref="SaveException">一个或多个现有文件删除失败；其他文件可能已经成功删除。</exception>

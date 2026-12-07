@@ -28,6 +28,7 @@ public sealed partial class SchedulerVerificationPanel : PanelContainer
     private Button? _startButton;
     private Button? _stopButton;
     private Button? _pauseButton;
+    private IDisposable? _pauseRequest;
     private Button? _slowMotionButton;
     private Button? _ownerCleanupButton;
     private Button? _stallButton;
@@ -79,7 +80,8 @@ public sealed partial class SchedulerVerificationPanel : PanelContainer
             _stallButton!.Pressed -= OnStallPressed;
 
         StopCounters();
-        GetTree().Paused = false;
+        _pauseRequest?.Dispose();
+        _pauseRequest = null;
         Engine.TimeScale = 1d;
         _scheduler = null;
     }
@@ -117,7 +119,17 @@ public sealed partial class SchedulerVerificationPanel : PanelContainer
 
     private void OnPausePressed()
     {
-        GetTree().Paused = !GetTree().Paused;
+        if (_pauseRequest is null)
+        {
+            _pauseRequest = Demo3DFlowCoordinator.AcquirePause(GetTree());
+        }
+        else
+        {
+            _pauseRequest.Dispose();
+            _pauseRequest = null;
+            if (!GetTree().Paused)
+                Input.MouseMode = Input.MouseModeEnum.Captured;
+        }
         _operationStatusLabel!.Text = GetTree().Paused
             ? "场景已暂停：只有真实时间应继续计数。"
             : "场景已恢复：三种时钟都应继续计数。";
@@ -192,7 +204,7 @@ public sealed partial class SchedulerVerificationPanel : PanelContainer
             $"游戏时间：{_gameTimeCount} | 非缩放时间：{_unscaledGameTimeCount} | 真实时间：{_realTimeCount}";
         _runtimeStatusLabel!.Text =
             $"场景暂停：{(GetTree().Paused ? "是" : "否")} | 时间倍率：{Engine.TimeScale:0.00}";
-        _pauseButton!.Text = GetTree().Paused ? "恢复场景" : "暂停场景";
+        _pauseButton!.Text = _pauseRequest is not null ? "释放面板暂停" : "暂停场景";
         _slowMotionButton!.Text = Engine.TimeScale < 0.99d ? "恢复 x1.00" : "慢动作 x0.25";
     }
 

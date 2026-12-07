@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/troubleshooting/index.md
-translation_source_hash: sha256:aa5c2221c177dadea85613106a40e199f01c5921bdac5672a8627610ac1a8ea6
+translation_source_hash: sha256:a78c3f10cd67ad8b75292933a6a96fbb1c9c480bfc444fedaaaa6de13fce16fc
 ---
 
 # Troubleshooting
@@ -25,6 +25,8 @@ This page is organized by runtime symptom. Find the closest match and confirm ca
 Common causes are a missing Runtime installation, a call before Runtime initialization, a duplicate framework instance in a game scene, or an interface that is not registered.
 
 If the log first reports `[Runtime] [FATAL]` and “GoDoRuntime initialization failed,” the Runtime scene is missing a required child, an exported NodePath is stale, or a long-lived service could not initialize. The framework immediately clears registrations and frees the failed instance instead of keeping a partially initialized Runtime. Restore the complete framework Runtime scene before running again.
+
+If the exit log shows `[Runtime] [ERROR]` with a context such as `Shutdown/Procedure`, the named cleanup step failed. The runtime continues with the remaining steps. Use the original exception in the log to locate the failed callback.
 
 Confirm the single Autoload, then query from scene `_Ready()` or a Procedure. Do not change required service access to `TryGet` merely to hide the fault. See [Services and Events](../guides/services-and-events/index.md).
 

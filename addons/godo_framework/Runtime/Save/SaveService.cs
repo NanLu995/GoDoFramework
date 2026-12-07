@@ -12,7 +12,7 @@ using GodotFileAccess = Godot.FileAccess;
 namespace GoDo;
 
 /// <summary>使用校验容器、临时文件和单份备份实现的同步主线程多槽位存档服务。</summary>
-public sealed class SaveService : ISaveService
+public sealed partial class SaveService : ISaveService
 {
     private const string SaveDirectory = "user://saves";
     private const string SaveExtension = ".gdsave";
@@ -25,6 +25,8 @@ public sealed class SaveService : ISaveService
 
     private static readonly byte[] Magic = Encoding.ASCII.GetBytes("GODOSAVE");
 
+    internal MigrationService Migration { get; } = new();
+
     /// <summary>编码、校验并提交一个槽位，提交前保留健康旧正式档作为备份。</summary>
     /// <typeparam name="T">业务存档模型类型。</typeparam>
     /// <param name="slot">通过 <see cref="SaveSlot.Create"/> 创建的有效槽位。</param>
@@ -36,7 +38,15 @@ public sealed class SaveService : ISaveService
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="dataVersion"/> 不大于 0。</exception>
     /// <exception cref="InvalidOperationException">当前不在 Godot 主线程，或 GoDoRuntime 尚未初始化。</exception>
     /// <exception cref="SaveException">编码、Payload 上限、目录、写入、校验、备份或提交失败。</exception>
-    public void Save<T>(SaveSlot slot, T value, int dataVersion, ISaveCodec<T> codec)
+    public void Save<T>(SaveSlot slot, T value, int dataVersion, ISaveCodec<T> codec) =>
+        Save(slot, value, dataVersion, codec, DirAccess.RenameAbsolute);
+
+    internal void Save<T>(
+        SaveSlot slot,
+        T value,
+        int dataVersion,
+        ISaveCodec<T> codec,
+        Func<string, string, Error> renameFile)
     {
         VerifyAccess();
         ValidateSlot(slot);
@@ -47,13 +57,7 @@ public sealed class SaveService : ISaveService
 
         try
         {
-            byte[] payload = codec.Encode(value) ??
-                throw new InvalidOperationException("ISaveCodec.Encode 返回了 null。");
-            if (payload.Length > MaxPayloadBytes)
-            {
-                throw new InvalidOperationException(
-                    $"存档 Payload 超过首版上限 {MaxPayloadBytes} bytes。");
-            }
+            byte[] payload = EncodePayload(value, codec);
 
             DateTimeOffset savedAtUtc = DateTimeOffset.UtcNow;
             byte[] container = BuildContainer(payload, dataVersion, savedAtUtc);
@@ -64,7 +68,7 @@ public sealed class SaveService : ISaveService
 
             // 写入完成后立刻按读取路径校验临时文件，不能把半写文件替换为正式档。
             ReadContainer(paths.Temporary);
-            CommitTemporaryFile(paths);
+            CommitTemporaryFile(paths, renameFile);
         }
         catch (SaveException)
         {
@@ -167,9 +171,9 @@ public sealed class SaveService : ISaveService
                GodotFileAccess.FileExists(paths.Backup);
     }
 
-    /// <summary>尝试删除正式文件、备份和临时文件；任一失败时不会恢复已经删除的文件。</summary>
+    /// <summary>尝试删除正式档、普通备份、迁移备份及各自的临时文件；任一失败时保留已经完成的删除结果。</summary>
     /// <param name="slot">通过 <see cref="SaveSlot.Create"/> 创建的有效槽位。</param>
-    /// <returns>至少删除一个文件时为 <see langword="true"/>；三类文件都不存在时为 <see langword="false"/>。</returns>
+    /// <returns>至少删除一个槽位文件时为 <see langword="true"/>；所有槽位文件均不存在时为 <see langword="false"/>。</returns>
     /// <exception cref="ArgumentException"><paramref name="slot"/> 未初始化。</exception>
     /// <exception cref="InvalidOperationException">当前不在 Godot 主线程，或 GoDoRuntime 尚未初始化。</exception>
     /// <exception cref="SaveException">一个或多个现有文件删除失败；其他文件可能已经成功删除。</exception>
@@ -178,7 +182,7 @@ public sealed class SaveService : ISaveService
         VerifyAccess();
         ValidateSlot(slot);
         SavePaths paths = GetPaths(slot);
-        string[] files = { paths.Primary, paths.Backup, paths.Temporary };
+        string[] files = { paths.Primary, paths.Backup, paths.Temporary, paths.MigrationBackup, paths.MigrationTemporary };
         bool removedAny = false;
         List<Exception>? failures = null;
 
@@ -238,6 +242,16 @@ public sealed class SaveService : ISaveService
             recoveryFailure);
     }
 
+    private static byte[] EncodePayload<T>(T value, ISaveCodec<T> codec)
+    {
+        byte[] payload = codec.Encode(value) ??
+            throw new InvalidOperationException("ISaveCodec.Encode 返回了 null。");
+        if (payload.Length > MaxPayloadBytes)
+            throw new InvalidOperationException($"存档 Payload 超过首版上限 {MaxPayloadBytes} bytes。");
+
+        return payload;
+    }
+
     private static byte[] BuildContainer(
         byte[] payload,
         int dataVersion,
@@ -257,9 +271,10 @@ public sealed class SaveService : ISaveService
         return stream.ToArray();
     }
 
-    private static ContainerData ReadContainer(string path)
+    private static ContainerData ReadContainer(string path) => ReadContainer(ReadFile(path), path);
+
+    private static ContainerData ReadContainer(byte[] bytes, string path)
     {
-        byte[] bytes = ReadFile(path);
         if (bytes.Length < HeaderLength)
             throw new InvalidDataException($"存档文件短于最小容器长度: {path}");
 
@@ -340,7 +355,7 @@ public sealed class SaveService : ISaveService
         file.Flush();
     }
 
-    private static void CommitTemporaryFile(SavePaths paths)
+    private static void CommitTemporaryFile(SavePaths paths, Func<string, string, Error> renameFile)
     {
         bool movedPrimary = false;
 
@@ -362,7 +377,7 @@ public sealed class SaveService : ISaveService
                 if (GodotFileAccess.FileExists(paths.Backup))
                     EnsureFileRemoved(paths.Backup);
 
-                Error backupError = DirAccess.RenameAbsolute(paths.Primary, paths.Backup);
+                Error backupError = renameFile(paths.Primary, paths.Backup);
                 if (backupError != Error.Ok)
                 {
                     throw new IOException(
@@ -379,13 +394,13 @@ public sealed class SaveService : ISaveService
             }
         }
 
-        Error commitError = DirAccess.RenameAbsolute(paths.Temporary, paths.Primary);
+        Error commitError = renameFile(paths.Temporary, paths.Primary);
         if (commitError == Error.Ok)
             return;
 
         if (movedPrimary && !GodotFileAccess.FileExists(paths.Primary))
         {
-            Error restoreError = DirAccess.RenameAbsolute(paths.Backup, paths.Primary);
+            Error restoreError = renameFile(paths.Backup, paths.Primary);
             if (restoreError != Error.Ok)
             {
                 throw new IOException(
@@ -439,7 +454,11 @@ public sealed class SaveService : ISaveService
             primary + TemporaryExtension);
     }
 
-    private readonly record struct SavePaths(string Primary, string Backup, string Temporary);
+    private readonly record struct SavePaths(string Primary, string Backup, string Temporary)
+    {
+        public string MigrationBackup => Primary + ".migration.bak";
+        public string MigrationTemporary => Primary + ".migration.tmp";
+    }
 
     private readonly record struct ContainerData(
         byte[] Payload,

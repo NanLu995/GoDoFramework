@@ -4,6 +4,8 @@
 
 SaveService 负责安全槽位、容器版本、完整性校验、临时文件、备份和恢复。具体游戏存档结构、字段含义及版本迁移由业务层 `ISaveCodec<T>` 负责。
 
+GoDoRuntime 同时注册 `ISaveMigrationService`，供需要让玩家审阅、确认并保留迁移前原档的业务流程使用。
+
 框架不承诺任意 C# 对象自动序列化，避免隐藏 Godot 类型、AOT、字段改名和历史版本兼容问题。
 
 ## 首版契约
@@ -38,7 +40,7 @@ if (result.HasValue)
 - 主文件损坏但备份可用时返回 `RecoveredFromBackup`。
 - 保存、读取校验或 Codec 失败抛出带槽位和操作信息的 `SaveException`。
 - `Exists` 只检查正式档或备份是否存在，不验证文件内容；可读性必须以 `Load` 结果为准。
-- `Delete` 会尝试删除正式档、备份和临时文件；任一现有文件删除失败时抛出 `SaveException`，已经成功删除的文件不会回滚，调用方应重新检查并决定是否重试。
+- `Delete` 会尝试删除正式档、普通备份、迁移备份和临时文件。任一现有文件删除失败时抛出 `SaveException`，已经成功删除的文件不会回滚，调用方应重新检查并决定是否重试。
 - 首版使用同步主线程 API，适合常规小型存档；不使用 Task.Run 包装同步文件操作。
 - 首版不包含云存档、加密、压缩、自动存档调度、槽位 UI 或游戏设置。
 
@@ -52,11 +54,22 @@ if (result.HasValue)
 - 只有通过容器校验的旧正式文件才能提升为备份；损坏正式档不会覆盖健康 `.bak`。
 - 提交中断后至少保留正式文件或备份；Load 会自动尝试备份，但不会静默改写正式文件。
 
+## 显式预演、提交与恢复
+
+调用 `PrepareMigration<T>(slot, targetVersion, codec)` 预演有效正式档。返回空值表示已是目标版本。原档缺失、损坏或高于目标版本，以及 Codec 解码或编码失败，均报告 `SaveException`。预演从源版本解码，再编码并校验目标版本字节，整个过程不写入文件。Codec 由业务提供，预演时不得修改存档或运行中的业务状态。
+
+玩家确认后，将原预演交给 `CommitMigration`。提交使用预演中封存的字节，修改 `Value` 只影响业务手上的展示数据。预演只能由签发它的迁移服务提交，成功后消费一次，Runtime 关闭后失效。提交前和正式替换前按完整源文件 SHA-256 核对内容，发现变化或删除时抛出 `SaveException`，此时应重新预演。该检查以本地单写入进程为使用前提，无法协调另一个进程在检测与替换之间写入。
+
+每个槽位有一份 `.gdsave.migration.bak`。它存放最近一次迁移替换前的原始文件字节，普通保存仍使用 `.bak`。用 `GetMigrationBackup(slot)` 查询专用备份的版本和时间，用 `RestoreMigrationBackup(slot)` 在玩家确认后原样恢复。恢复保留专用备份，并将健康的现有正式档保留为普通备份。恢复到旧版本后，业务仍须通过自己的 Codec 读取它。
+
+文件暂存使用同目录的 `.gdsave.migration.tmp`，通过校验后才替换正式档。替换失败且正式路径缺失时，服务从指纹与源档一致的专用备份尝试回滚。回滚若失败，异常会同时保留替换和回滚原因，可通过显式恢复重新尝试。`SaveException.Operation` 区分预演、提交、查验备份和恢复。
+
 ## 生命周期与线程
 
 - SaveService 是由 GoDoRuntime 创建并注册的纯 C# 长期服务，不需要 Node。
 - 所有 API 只能在 Godot 主线程调用。
 - 首版同步写入；Codec 应保持轻量，常规存档不应携带大型资源二进制。
+- 预演会暂时持有源容器、解码和编码缓冲，待确认对象还会持有目标 Payload。按槽位操作，确认或取消后及时释放业务引用。
 
 ## 验证基线
 
@@ -69,13 +82,17 @@ if (result.HasValue)
 
 CoreProbe 验证 `SaveSlot` 的等值比较、默认值和非法字符拒绝。存储容器的读写与故障恢复由 Godot 场景验证。
 
-`Verification/Automated/SaveServiceRegression.tscn` 使用随机 `godo-regression-*` 槽位验证 NotFound、保存读取与元数据、正式档损坏后的备份恢复、无备份损坏、正式档与备份双重损坏、健康备份保护、Codec 异常边界，以及正式档与备份的完整删除。runner 在最外层 `finally` 清理本次创建的全部槽位，不使用正式游戏槽位。
+`Verification/Automated/SaveServiceRegression.tscn` 使用随机 `godo-regression-*` 槽位验证 NotFound、保存读取与元数据、正式档损坏后的备份恢复、无备份损坏、正式档与备份双重损坏、健康备份保护、Codec 异常边界，以及正式档与备份的完整删除。另分别注入备份和提交重命名失败，验证正式档保留或恢复、异常诊断和临时文件清理。runner 在最外层 `finally` 清理本次创建的全部槽位，不使用正式游戏槽位。
 
 ```powershell
 & $env:GODOT_PATH --headless --path . Verification/Automated/SaveServiceRegression.tscn
 ```
 
-当前 runner 已通过 `dotnet build` 编译，并在项目声明的 Godot Mono Headless 版本中完成 8/8 项验证；成功退出码为 0，失败退出码为 1，验证后未残留 `godo-regression-*` 文件。
+当前 runner 已通过 `dotnet build` 编译，并在项目声明的 Godot Mono Headless 版本中完成 19/19 项验证；成功退出码为 0，失败退出码为 1。
+
+迁移回归另覆盖只读预演、版本边界、原档变化、凭据生命周期、独立备份轮换、精确恢复，以及备份、替换和回滚故障。包生命周期验证会从真实 `v0.7.0` 写出旧档，再在当前核心包中迁移业务字段并恢复原始容器字节。
+
+Windows 托管 ExportRelease 已实际运行迁移与原字节恢复。Native AOT 的 `win-x64` 发布和 Godot 打包均生成产物，导出运行仍复现 C# 节点实例化的 `native_name == StringName()` 错误，未进入迁移验证入口。
 
 ## 后续可选扩展
 

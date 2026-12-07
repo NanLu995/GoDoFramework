@@ -26,10 +26,12 @@ public sealed partial class GoDoRuntimeLifecycleRegression : Node
             await RunAsync("正常启动注册全部服务", () => VerifyInitialRuntimeAsync(original));
             await RunAsync("未观察任务异常进入运行时诊断", VerifyUnobservedTaskReportAsync);
             await RunAsync("关闭清理全部全局状态", () => VerifyShutdownAsync(original));
+            await RunAsync("关闭回调失败后仍能清理并重启", () => VerifyShutdownFailureAsync(runtimeScene));
             await RunAsync("初始化失败后可重新启动", () => VerifyFailureRecoveryAsync(runtimeScene));
+            await RunAsync("部分服务注册后初始化失败仍能清理", () => VerifyPartialRegistrationFailureAsync(runtimeScene));
 
             await ShutdownRuntimeAsync(_replacement);
-            GD.Print($"[GoDoRuntimeLifecycleRegression] PASS ({_passed}/4)");
+            GD.Print($"[GoDoRuntimeLifecycleRegression] PASS ({_passed}/6)");
             GetTree().Quit(0);
         }
         catch (Exception exception)
@@ -84,10 +86,10 @@ public sealed partial class GoDoRuntimeLifecycleRegression : Node
         return Task.CompletedTask;
     }
 
-    private async Task VerifyShutdownAsync(GoDoRuntime original)
+    private async Task VerifyShutdownAsync(GoDoRuntime original, Exception? shutdownError = null)
     {
         Task pendingDelay = Services.Get<ISchedulerService>().DelayAsync(60);
-        var procedure = new ShutdownOrderProcedure(pendingDelay);
+        var procedure = new ShutdownOrderProcedure(pendingDelay, shutdownError);
         await Services.Get<IProcedureService>().ChangeAsync(procedure);
         Assert(!pendingDelay.IsCompleted, "关闭前 Scheduler 等待应仍在执行");
 
@@ -105,6 +107,42 @@ public sealed partial class GoDoRuntimeLifecycleRegression : Node
             "GoDoRuntime 关闭后 Services 仍可访问");
     }
 
+    private async Task VerifyShutdownFailureAsync(PackedScene runtimeScene)
+    {
+        GoDoRuntime runtime = await StartReplacementAsync(runtimeScene);
+        ISaveMigrationService originalMigration = Services.Get<ISaveMigrationService>();
+        var shutdownError = new InvalidOperationException("Procedure 取消回归注入异常");
+        int reports = 0;
+
+        void OnError(ErrorReport report)
+        {
+            if (report is { Module: "Runtime", Context: "Shutdown/Procedure", Exception: AggregateException aggregate } &&
+                aggregate.InnerExceptions.Count == 1 && ReferenceEquals(aggregate.InnerException, shutdownError))
+            {
+                reports++;
+            }
+        }
+
+        ErrorHub.OnError += OnError;
+        try
+        {
+            await VerifyShutdownAsync(runtime, shutdownError);
+            Assert(reports == 1, $"关闭异常应报告一次，实际 {reports} 次");
+        }
+        finally
+        {
+            ErrorHub.OnError -= OnError;
+        }
+
+        GoDoRuntime replacement = await StartReplacementAsync(runtimeScene);
+        ISaveMigrationService replacementMigration = Services.Get<ISaveMigrationService>();
+        Assert(!ReferenceEquals(originalMigration, replacementMigration), "重新启动后复用了存档迁移服务");
+        AssertThrows<InvalidOperationException>(
+            () => originalMigration.GetMigrationBackup(SaveSlot.Create("runtime-regression")),
+            "重新启动后旧存档迁移服务仍可访问");
+        await ShutdownRuntimeAsync(replacement);
+    }
+
     private async Task VerifyFailureRecoveryAsync(PackedScene runtimeScene)
     {
         _broken = new GoDoRuntime { Name = "BrokenGoDoRuntime" };
@@ -117,6 +155,53 @@ public sealed partial class GoDoRuntimeLifecycleRegression : Node
             "配置错误的 GoDoRuntime 留下了半初始化实例");
         Assert(!MainThreadGuard.IsInitialized, "初始化失败后主线程记录未清理");
 
+        await StartReplacementAsync(runtimeScene);
+    }
+
+    private async Task VerifyPartialRegistrationFailureAsync(PackedScene runtimeScene)
+    {
+        await ShutdownRuntimeAsync(_replacement);
+        GoDoRuntime broken = runtimeScene.Instantiate<GoDoRuntime>();
+        _broken = broken;
+        broken.GetNode<SchedulerService>(broken.SchedulerServicePath).Ready += RegisterConflictingSaveService;
+        bool reported = false;
+        bool uiWasRegistered = false;
+
+        void OnError(ErrorReport report)
+        {
+            if (report is { Module: "Runtime", Level: ErrorLevel.Fatal, Exception: InvalidOperationException error } &&
+                error.Message.Contains($"已注册: {typeof(ISaveService).FullName}", StringComparison.Ordinal))
+            {
+                reported = true;
+                uiWasRegistered = Services.TryGet<IUiService>(out _);
+            }
+        }
+
+        ErrorHub.OnError += OnError;
+        try
+        {
+            GetTree().Root.AddChild(broken);
+            await NextFrameAsync();
+            await NextFrameAsync();
+            Assert(reported, "未报告 Save 服务的重复注册错误");
+            Assert(uiWasRegistered, "失败应发生在 UI 服务已经注册之后");
+            Assert(!GodotObject.IsInstanceValid(broken), "部分注册失败后 Runtime 仍有效");
+            Assert(!GetTree().Root.HasNode("GoDoUI"), "部分注册失败后 UiRoot 未清理");
+            Assert(!MainThreadGuard.IsInitialized, "部分注册失败后主线程记录未清理");
+        }
+        finally
+        {
+            ErrorHub.OnError -= OnError;
+        }
+
+        await StartReplacementAsync(runtimeScene);
+    }
+
+    private static void RegisterConflictingSaveService() =>
+        Services.Register<ISaveService>(new SaveService());
+
+    private async Task<GoDoRuntime> StartReplacementAsync(PackedScene runtimeScene)
+    {
         _replacement = runtimeScene.Instantiate<GoDoRuntime>();
         GetTree().Root.AddChild(_replacement);
         await NextFrameAsync();
@@ -124,6 +209,7 @@ public sealed partial class GoDoRuntimeLifecycleRegression : Node
 
         Assert(GodotObject.IsInstanceValid(_replacement), "失败清理后无法创建新 GoDoRuntime");
         VerifyAllServices();
+        return _replacement;
     }
 
     private static void VerifyAllServices()
@@ -138,6 +224,7 @@ public sealed partial class GoDoRuntimeLifecycleRegression : Node
         _ = Services.Get<IDataTableService>();
         _ = Services.Get<IUiService>();
         _ = Services.Get<ISaveService>();
+        _ = Services.Get<ISaveMigrationService>();
         _ = Services.Get<ISettingsService>();
         _ = Services.Get<IProcedureService>();
     }
@@ -155,7 +242,7 @@ public sealed partial class GoDoRuntimeLifecycleRegression : Node
     private async Task NextFrameAsync() =>
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
 
-    private sealed class ShutdownOrderProcedure(Task pendingDelay) : IProcedure
+    private sealed class ShutdownOrderProcedure(Task pendingDelay, Exception? shutdownError) : IProcedure
     {
         public string Name => nameof(ShutdownOrderProcedure);
         public bool SchedulerStoppedBeforeProcedure { get; private set; }
@@ -168,8 +255,12 @@ public sealed partial class GoDoRuntimeLifecycleRegression : Node
 
         public Task ExitAsync(ProcedureContext context) => Task.CompletedTask;
 
-        private void RecordSchedulerState() =>
+        private void RecordSchedulerState()
+        {
             SchedulerStoppedBeforeProcedure = pendingDelay.IsCanceled && !Services.TryGet<ISchedulerService>(out _);
+            if (shutdownError is not null)
+                throw shutdownError;
+        }
     }
 
     private static void Assert(bool condition, string message)

@@ -39,4 +39,16 @@ public enum SaveOperation
     Load,
     /// <summary>删除存档。</summary>
     Delete,
+
+    /// <summary>预演存档迁移。</summary>
+    PrepareMigration,
+
+    /// <summary>提交已确认的存档迁移。</summary>
+    CommitMigration,
+
+    /// <summary>查询专用迁移备份。</summary>
+    ReadMigrationBackup,
+
+    /// <summary>恢复专用迁移备份。</summary>
+    RestoreMigrationBackup,
 }

@@ -57,9 +57,6 @@ public sealed partial class PlayerController : CharacterBody3D
         _movementInput = frame.Axis2(Demo3DInput.Move).LimitLength(1f);
         _jumpRequested |= frame.JustPressed(Demo3DInput.Jump);
 
-        if (frame.JustPressed(Demo3DInput.ReleasePointer))
-            Input.MouseMode = Input.MouseModeEnum.Visible;
-
         if (Input.MouseMode != Input.MouseModeEnum.Captured)
             return;
 

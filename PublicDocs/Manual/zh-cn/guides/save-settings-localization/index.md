@@ -30,7 +30,7 @@ switch (result.Status)
 }
 ```
 
-NotFound 是正常结果，不抛异常。`Exists` 只检查正式档或备份是否存在，不代表文件一定可读；可读性以 `Load` 为准。删除槽位会尝试删除正式、备份和临时文件；没有文件时返回 `false`，执行前必须让玩家确认。若部分文件删除失败，`Delete` 会抛 `SaveException`，但不会恢复已经删除的文件；此时重新检查槽位并决定是否重试或提示玩家。
+NotFound 是正常结果，不抛异常。`Exists` 检查正式档和普通备份是否存在。以 `Load` 判断可读性，以 `GetMigrationBackup` 查询专用迁移备份。删除槽位会尝试删除正式档、两种备份和临时文件。没有槽位文件时返回 `false`。若删除失败，`Delete` 会抛 `SaveException`，应重新检查槽位再决定是否重试。
 
 ## 2. 由 Codec 负责版本迁移
 
@@ -53,6 +53,21 @@ public GameSave Decode(ReadOnlySpan<byte> payload, int dataVersion)
 
 字段改名、枚举重排、资源 ID 变化和数值单位变化都可能需要迁移。Debug 与 Release 必须使用同一权威 Codec 和容器格式。
 
+### 让玩家确认后再写入新版
+
+在备份恢复会影响游戏进度，或升级后的数据需要玩家审阅时，先预演正式档。把 `SourceVersion`、`TargetVersion` 和 `Value` 提供给确认界面，玩家确认后再提交同一份预演。
+
+```csharp
+ISaveMigrationService migration = Services.Get<ISaveMigrationService>();
+PreparedSaveMigration<GameSave>? prepared =
+    migration.PrepareMigration(slot1, CurrentVersion, GameSaveCodec.Instance);
+
+if (prepared is not null && await ConfirmUpgradeAsync(prepared))
+    migration.CommitMigration(prepared);
+```
+
+`ConfirmUpgradeAsync` 由游戏实现。版本已经匹配时可继续正常读档。提交失败若提示原档已变化，请重新预演并重新确认。预演和提交均由 Godot 主线程执行。
+
 ## 3. 理解备份恢复
 
 保存时框架先写 `.tmp` 并重新读取校验，再把健康旧正式文件提升为 `.bak`，最后提交新文件。损坏正式档不会覆盖健康备份。
@@ -64,6 +79,8 @@ public GameSave Decode(ReadOnlySpan<byte> payload, int dataVersion)
 3. 在下一次安全保存点写入新正式档。
 
 正式档和备份都损坏、Codec 失败或 I/O 失败会抛 `SaveException`。只在能决定重试、选择其他槽位或返回标题页的边界上报一次。
+
+迁移前的原档另存为专用备份，普通保存不会轮换它。通过 `migration.GetMigrationBackup(slot1)` 查看版本和时间，玩家确认后调用 `migration.RestoreMigrationBackup(slot1)` 写回原始文件。随后按对应版本正常加载。
 
 ## 4. 控制保存频率和 Payload
 

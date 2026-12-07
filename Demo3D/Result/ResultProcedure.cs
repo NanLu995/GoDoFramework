@@ -17,9 +17,8 @@ public sealed class ResultProcedure : IProcedure
     public Task EnterAsync(ProcedureContext context)
     {
         _context = context;
-        SceneTree tree = GetSceneTree();
-        tree.Paused = true;
-        context.RegisterCleanup(() => tree.Paused = false);
+        IDisposable pause = Demo3DFlowCoordinator.AcquirePause(GetSceneTree());
+        context.LifetimeToken.Register(pause.Dispose);
         context.GetService<IInputService>().SetBaseContext(Demo3DInput.Result);
         IUiService ui = context.GetService<IUiService>();
         UiScope<Control> view = ui.OpenScoped<Control>(

@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 from dataclasses import dataclass
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -36,6 +37,8 @@ NAVIGATION_FILES = {
     for locale in ("zh-cn", "en-us")
 }
 COVERAGE_PATH = REPOSITORY_ROOT / "PublicDocs" / "coverage.json"
+MAIN_MENU_UI_SOURCE = REPOSITORY_ROOT / "Demo3D" / "MainMenu" / "MainMenuProcedure.cs"
+MAIN_MENU_UI_MARKER = "<!-- demo3d-main-menu-ui-scope -->"
 
 LOCALES = ("zh-cn", "en-us")
 LOCALE_SETTINGS = {
@@ -593,6 +596,28 @@ def write_docfx_config(locale: str, locale_work_root: Path) -> None:
     )
 
 
+def render_main_menu_ui_example(markdown: str, source: str) -> str:
+    if markdown.count(MAIN_MENU_UI_MARKER) != 1:
+        raise RuntimeError("UI 指南必须恰好包含一个 Demo3D 主菜单示例占位符")
+
+    lines = source.splitlines()
+    directives = [line.strip() for line in lines]
+    region = "#region MainMenuUiScope"
+    if directives.count(region) != 1:
+        raise RuntimeError("MainMenuProcedure.cs 必须恰好包含一个 MainMenuUiScope 区域")
+
+    start = directives.index(region) + 1
+    try:
+        end = directives.index("#endregion", start)
+    except ValueError as exception:
+        raise RuntimeError("MainMenuProcedure.cs 的 MainMenuUiScope 区域缺少结束标记") from exception
+
+    code = textwrap.dedent("\n".join(lines[start:end])).strip()
+    if not code:
+        raise RuntimeError("MainMenuProcedure.cs 的 MainMenuUiScope 区域为空")
+    return markdown.replace(MAIN_MENU_UI_MARKER, f"```csharp\n{code}\n```")
+
+
 def prepare_workspace(
     pages_by_locale: dict[str, list[Page]], clear_site: bool = False
 ) -> None:
@@ -607,7 +632,14 @@ def prepare_workspace(
         for page in pages:
             destination = locale_work_root / page.destination
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(page.source, destination)
+            if page.destination == Path("guides/ui/index.md"):
+                markdown = render_main_menu_ui_example(
+                    page.source.read_text(encoding="utf-8"),
+                    MAIN_MENU_UI_SOURCE.read_text(encoding="utf-8"),
+                )
+                destination.write_text(markdown, encoding="utf-8")
+            else:
+                shutil.copy2(page.source, destination)
         write_toc(locale, pages, locale_work_root)
         write_docfx_config(locale, locale_work_root)
         print(f"[PREPARE] {locale}: {len(pages)} Markdown files")

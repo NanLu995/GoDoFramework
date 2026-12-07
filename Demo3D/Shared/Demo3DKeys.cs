@@ -14,6 +14,7 @@ internal static class Demo3DKeys
     public static readonly ResourceKey ResultView = Key("Result/ResultView.tscn");
     public static readonly ResourceKey LoadingOverlay = Key("Ui/LoadingOverlay.tscn");
     public static readonly ResourceKey PauseModal = Key("Ui/PauseModal.tscn");
+    public static readonly ResourceKey ReturnToMenuConfirmation = Key("Ui/ReturnToMenuConfirmation.tscn");
 
     public static readonly CameraId GameplayCamera = CameraId.Create("gameplay");
 

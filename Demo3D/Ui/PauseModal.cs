@@ -14,6 +14,8 @@ public sealed partial class PauseModal : Control
 
     private Button? _resumeButton;
     private Button? _returnToMenuButton;
+    private static readonly StringName AcceptAction = "ui_accept";
+    private InputEventJoypadButton? _acceptBinding;
 
     public override void _Ready()
     {
@@ -21,6 +23,7 @@ public sealed partial class PauseModal : Control
         _returnToMenuButton = RequireButton(ReturnToMenuButtonPath, "返回主菜单");
         _resumeButton.Pressed += OnResumePressed;
         _returnToMenuButton.Pressed += OnReturnToMenuPressed;
+        _acceptBinding = Demo3DFlowCoordinator.AddControllerBinding(AcceptAction, JoyButton.A);
         _resumeButton.GrabFocus();
     }
 
@@ -33,23 +36,13 @@ public sealed partial class PauseModal : Control
 
         _resumeButton = null;
         _returnToMenuButton = null;
+        Demo3DFlowCoordinator.RemoveControllerBinding(AcceptAction, _acceptBinding);
+        _acceptBinding = null;
     }
 
-    public override void _UnhandledKeyInput(InputEvent @event)
-    {
-        if (@event is not InputEventKey { Pressed: true, Echo: false } keyEvent ||
-            keyEvent.Keycode != Key.Escape)
-        {
-            return;
-        }
+    private void OnResumePressed() => RequestResume();
 
-        GetViewport().SetInputAsHandled();
-        EmitResume();
-    }
-
-    private void OnResumePressed() => EmitResume();
-
-    private void EmitResume()
+    internal void RequestResume()
     {
         if (_resumeButton!.Disabled)
             return;
@@ -63,7 +56,6 @@ public sealed partial class PauseModal : Control
         if (_returnToMenuButton!.Disabled)
             return;
 
-        SetButtonsDisabled(true);
         EventChannel.Emit<ReturnToMenuSelectedEvent>();
     }
 

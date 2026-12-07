@@ -11,6 +11,7 @@ namespace GoDo;
 /// <para>
 /// 本节点由 <c>GoDoRuntime.tscn</c> 作为 Autoload 创建，在整个游戏进程中常驻，
 /// 负责安装进程级异常监听，并在退出时对称清理。
+/// 单个清理步骤失败时报告异常，并继续尝试执行其余步骤。
 /// </para>
 /// <para>
 /// 这里只管理框架生命周期，不承载具体游戏流程。后续框架服务应从这里统一初始化，
@@ -26,6 +27,7 @@ public sealed partial class GoDoRuntime : Node
 
     private static GoDoRuntime? _instance;
     private bool _subscribed;
+    private bool _isShuttingDown;
     private SchedulerService? _schedulerService;
     private SceneService? _sceneService;
     private CameraService? _cameraService;
@@ -190,24 +192,31 @@ public sealed partial class GoDoRuntime : Node
 
     private void ShutdownFramework()
     {
-        if (_subscribed)
-        {
-            AppDomain.CurrentDomain.UnhandledException -= OnDomainUnhandledException;
-            TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
-            _subscribed = false;
-        }
+        if (_instance != this || _isShuttingDown)
+            return;
 
-        if (_instance == this)
+        _isShuttingDown = true;
+        try
         {
+            if (_subscribed)
+            {
+                AppDomain.CurrentDomain.UnhandledException -= OnDomainUnhandledException;
+                TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
+                _subscribed = false;
+            }
+
             foreach (RuntimeModule module in ShutdownModules)
-                module.Stop(this);
+                RunShutdownStep(() => module.Stop(this), module.Order.ToString());
 
-            Services.Clear();
+            RunShutdownStep(Services.Clear, nameof(Services));
             if (IsInstanceValid(_uiRoot))
-                _uiRoot.QueueFree();
-            ResourceHub.Shutdown();
-            LogHub.Shutdown();
-            ErrorHub.Shutdown();
+                RunShutdownStep(_uiRoot.QueueFree, nameof(UiRoot));
+            RunShutdownStep(ResourceHub.Shutdown, nameof(ResourceHub));
+            RunShutdownStep(LogHub.Shutdown, nameof(LogHub));
+            RunShutdownStep(ErrorHub.Shutdown, nameof(ErrorHub));
+        }
+        finally
+        {
             DiagnosticOutput.SetSink(null);
             _fileLogWriter = null;
             _instance = null;
@@ -216,6 +225,28 @@ public sealed partial class GoDoRuntime : Node
             _debuggerOverlay = null;
 #endif
             MainThreadGuard.Reset();
+            _isShuttingDown = false;
+        }
+    }
+
+    private static void RunShutdownStep(Action action, string step)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception exception)
+        {
+            string context = $"Shutdown/{step}";
+            try
+            {
+                ErrorHub.Report(exception, "Runtime", context);
+            }
+            catch (Exception reportError)
+            {
+                DiagnosticOutput.Write(DiagnosticOutputKind.FallbackError,
+                    $"[Runtime] {context}: {exception.GetType().Name}，诊断失败：{reportError.GetType().Name}");
+            }
         }
     }
 

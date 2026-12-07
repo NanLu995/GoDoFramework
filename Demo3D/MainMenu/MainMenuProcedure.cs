@@ -28,10 +28,12 @@ public sealed class MainMenuProcedure : IProcedure
                 context.LifetimeToken);
         }
 
+        #region MainMenuUiScope
         UiScope<Control> view = ui.OpenScoped<Control>(
             Demo3DKeys.MainMenuView,
             UiLayer.View);
         context.RegisterCleanup(view);
+        #endregion
         context.Events.On<StartGameSelectedEvent>(OnStartGameSelected);
         context.GetService<IInputService>().SetBaseContext(Demo3DInput.Menu);
     }

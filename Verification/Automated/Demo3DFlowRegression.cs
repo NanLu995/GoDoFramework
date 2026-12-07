@@ -4,6 +4,8 @@ using Demo3D;
 using Friflo.Engine.ECS;
 using Godot;
 using GoDo;
+using GoDo.GuideInput;
+using GuideCs;
 
 #nullable enable
 
@@ -75,7 +77,8 @@ public sealed partial class Demo3DFlowRegression : Node
                 overlayCount: 0,
                 cleanupCount: 3);
 #endif
-            EventChannel.Emit<PauseRequestedEvent>();
+            await VerifyReturnPriorityAsync(tree, input, ui);
+            PushCancelKey(tree, pressed: true);
             Assert(tree.Paused, "暂停请求没有暂停 SceneTree");
             AssertTopView<PauseModal>(ui, UiLayer.Modal, "Pause Modal");
             int pausedSyncCount = firstSwarm.VisualSyncCount;
@@ -97,7 +100,11 @@ public sealed partial class Demo3DFlowRegression : Node
                 cleanupCount: 3);
 #endif
 
-            EventChannel.Emit<ResumeSelectedEvent>();
+            PushCancelKey(tree, pressed: true, echo: true);
+            PushCancelKey(tree, pressed: false);
+            Assert(tree.Paused, "重复或释放 Esc 关闭了暂停菜单");
+            PushControllerButton(tree, JoyButton.B, pressed: true);
+            PushControllerButton(tree, JoyButton.B, pressed: false);
             Assert(!tree.Paused, "恢复请求没有恢复 SceneTree");
             AssertNoTopView(ui, UiLayer.Modal, "恢复后 Pause Modal 仍然打开");
             await WaitUntilAsync(
@@ -117,6 +124,8 @@ public sealed partial class Demo3DFlowRegression : Node
                 cleanupCount: 3);
 #endif
 
+            VerifyPauseOwnership(tree, ui);
+
             for (int index = 0; index < 5; index++)
                 EventChannel.Emit<CollectibleCollectedEvent>();
 
@@ -133,7 +142,7 @@ public sealed partial class Demo3DFlowRegression : Node
                 viewCount: 1,
                 modalCount: 0,
                 overlayCount: 0,
-                cleanupCount: 3);
+                cleanupCount: 2);
 #endif
             EventChannel.Emit<RetrySelectedEvent>();
             await WaitForProcedureAsync<GameplayProcedure>(procedures);
@@ -167,7 +176,13 @@ public sealed partial class Demo3DFlowRegression : Node
                 overlayCount: 0,
                 cleanupCount: 3);
 #endif
+            await VerifyConfirmationCancellationAsync(tree, procedures, ui);
+            AssertTopView<PauseModal>(ui, UiLayer.Modal, "确认前的暂停窗");
             EventChannel.Emit<ReturnToMenuSelectedEvent>();
+            ReturnToMenuConfirmation confirmation = RequireConfirmation(ui);
+            Button confirm = confirmation.ConfirmButton;
+            confirm.EmitSignal(BaseButton.SignalName.Pressed);
+            confirm.EmitSignal(BaseButton.SignalName.Pressed);
             await WaitForProcedureAsync<MainMenuProcedure>(procedures);
             AssertCurrentScene("MainMenuScene");
             AssertTopView<MainMenuView>(ui, UiLayer.View, "返回后的主菜单 View");
@@ -212,6 +227,195 @@ public sealed partial class Demo3DFlowRegression : Node
             GD.PushError($"[Demo3DFlowRegression] FAIL: {exception}");
             tree.Quit(1);
         }
+    }
+
+    private async Task VerifyConfirmationCancellationAsync(SceneTree tree, IProcedureService procedures, IUiService ui)
+    {
+        AssertTopView<PauseModal>(ui, UiLayer.Modal, "确认框下方的暂停窗");
+        ui.TryGetTop(UiLayer.Modal, out Control? top);
+        var pause = (PauseModal)top!;
+        Button returnButton = pause.GetNode<Button>(pause.ReturnToMenuButtonPath);
+
+        returnButton.GrabFocus();
+        returnButton.EmitSignal(BaseButton.SignalName.Pressed);
+        ReturnToMenuConfirmation confirmation = RequireConfirmation(ui);
+        Assert(tree.Paused && tree.Root.GuiGetFocusOwner() == confirmation.CancelButton, "确认框默认焦点不是取消");
+        returnButton.EmitSignal(BaseButton.SignalName.Pressed);
+        Assert(RequireConfirmation(ui) == confirmation, "连续请求打开了第二个确认框");
+        confirmation.CancelButton.EmitSignal(BaseButton.SignalName.Pressed);
+        await WaitForPauseModalAsync(ui, pause);
+        Assert(tree.Paused && tree.Root.GuiGetFocusOwner() == returnButton, "取消后未恢复暂停菜单与焦点");
+
+        returnButton.EmitSignal(BaseButton.SignalName.Pressed);
+        RequireConfirmation(ui);
+        PushCancelKey(tree, pressed: true);
+        PushCancelKey(tree, pressed: false);
+        await WaitForPauseModalAsync(ui, pause);
+        Assert(tree.Paused, "Esc 关闭确认框时恢复了游戏");
+
+        returnButton.EmitSignal(BaseButton.SignalName.Pressed);
+        RequireConfirmation(ui);
+        PushControllerButton(tree, JoyButton.B, pressed: true);
+        PushControllerButton(tree, JoyButton.B, pressed: false);
+        await WaitForPauseModalAsync(ui, pause);
+        Assert(tree.Paused, "手柄 B 关闭确认框时恢复了游戏");
+
+        returnButton.EmitSignal(BaseButton.SignalName.Pressed);
+        RequireConfirmation(ui);
+        PushControllerButton(tree, JoyButton.A, pressed: true);
+        PushControllerButton(tree, JoyButton.A, pressed: false);
+        await WaitForPauseModalAsync(ui, pause);
+        Assert(tree.Paused, "手柄 A 激活默认取消按钮时恢复了游戏");
+
+        returnButton.EmitSignal(BaseButton.SignalName.Pressed);
+        confirmation = RequireConfirmation(ui);
+        Task<ReturnToMenuDecision> closedDecision = confirmation.Decision;
+        ui.Close(confirmation);
+        await WaitUntilAsync(() => closedDecision.IsCanceled, "外部关闭后确认结果仍在等待");
+        await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        AssertProcedure<GameplayProcedure>(procedures, "外部关闭确认框");
+        Assert(tree.Paused, "外部关闭确认框时恢复了游戏");
+
+        returnButton.EmitSignal(BaseButton.SignalName.Pressed);
+        Task<ReturnToMenuDecision> interruptedDecision = RequireConfirmation(ui).Decision;
+        await procedures.ChangeAsync<MainMenuProcedure>();
+        await WaitUntilAsync(() => interruptedDecision.IsCanceled, "流程退出后确认结果仍在等待");
+        AssertNoTopView(ui, UiLayer.Modal, "流程退出后仍有暂停界面");
+        Assert(!tree.Paused, "流程退出后暂停请求仍有效");
+
+        await procedures.ChangeAsync<GameplayProcedure>();
+        EventChannel.Emit<PauseRequestedEvent>();
+    }
+
+    private Task WaitForPauseModalAsync(IUiService ui, PauseModal pause) =>
+        WaitUntilAsync(() => ui.TryGetTop(UiLayer.Modal, out Control? view) && view == pause,
+            "确认框未返回到原暂停菜单");
+
+    private static ReturnToMenuConfirmation RequireConfirmation(IUiService ui)
+    {
+        if (ui.TryGetTop(UiLayer.Modal, out Control? view) && view is ReturnToMenuConfirmation confirmation)
+            return confirmation;
+
+        throw new InvalidOperationException("未打开返回主菜单确认框");
+    }
+
+    private static void VerifyPauseOwnership(SceneTree tree, IUiService ui)
+    {
+        Assert(ui.TryGetTop(UiLayer.Scene, out Control? view) && view is GameplayHud, "缺少 Gameplay HUD");
+        var panel = view!.GetNode<SchedulerVerificationPanel>("SchedulerVerificationPanel");
+        Button toggle = panel.GetNode<Button>(panel.PauseButtonPath);
+
+        toggle.EmitSignal(BaseButton.SignalName.Pressed);
+        EventChannel.Emit<PauseRequestedEvent>();
+        EventChannel.Emit<ResumeSelectedEvent>();
+        Assert(tree.Paused, "关闭暂停菜单覆盖了面板仍持有的暂停");
+        Assert(Input.MouseMode == Input.MouseModeEnum.Visible, "仍暂停时重新锁定了鼠标");
+        toggle.EmitSignal(BaseButton.SignalName.Pressed);
+        Assert(!tree.Paused, "最后一个暂停请求未恢复运行");
+
+        EventChannel.Emit<PauseRequestedEvent>();
+        toggle.EmitSignal(BaseButton.SignalName.Pressed);
+        Assert(tree.Paused, "面板取得暂停请求时改变了菜单的暂停状态");
+        toggle.EmitSignal(BaseButton.SignalName.Pressed);
+        Assert(tree.Paused, "释放面板的暂停覆盖了仍打开的暂停菜单");
+        EventChannel.Emit<ResumeSelectedEvent>();
+        Assert(!tree.Paused, "释放菜单的最后一个暂停请求后仍未恢复");
+
+        tree.Paused = true;
+        try
+        {
+            EventChannel.Emit<PauseRequestedEvent>();
+            EventChannel.Emit<ResumeSelectedEvent>();
+            Assert(tree.Paused, "最后一个请求未还原原有的暂停状态");
+        }
+        finally
+        {
+            tree.Paused = false;
+        }
+
+        using IDisposable first = Demo3DFlowCoordinator.AcquirePause(tree);
+        using IDisposable second = Demo3DFlowCoordinator.AcquirePause(tree);
+        first.Dispose();
+        first.Dispose();
+        Assert(tree.Paused, "同一个令牌重复释放导致另一个暂停请求失效");
+        second.Dispose();
+        Assert(!tree.Paused, "重复释放验证后未恢复场景状态");
+    }
+
+    private async Task VerifyReturnPriorityAsync(SceneTree tree, IInputService input, IUiService ui)
+    {
+        Assert(ui.TryGetTop(UiLayer.Scene, out Control? view) && view is GameplayHud, "缺少 Gameplay HUD");
+        var hud = (GameplayHud)view!;
+        Button button = hud.GetNode<Button>(hud.PauseButtonPath);
+        bool guiHandled = false;
+        void OnGuiInput(InputEvent inputEvent)
+        {
+            if (!inputEvent.IsActionPressed("ui_cancel"))
+                return;
+
+            guiHandled = true;
+            button.AcceptEvent();
+        }
+
+        button.GrabFocus();
+        button.GuiInput += OnGuiInput;
+        try
+        {
+            PushCancelKey(tree, pressed: true);
+            Assert(guiHandled && !tree.Paused, "GUI 消费的 Esc 触发了暂停");
+        }
+        finally
+        {
+            button.GuiInput -= OnGuiInput;
+            button.ReleaseFocus();
+        }
+
+        PushCancelKey(tree, pressed: false);
+        await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        Assert(input.TryGetRebinding(out IInputRebinding? rebinding), "缺少改键后端");
+        GuideInputDetector detector = GetNode<GuideInputDetector>(
+            $"/root/GoDoRuntime/{GuideInputRebinding.DetectorNodeName}");
+        bool detectionStarted = false;
+        void OnDetectionStarted() => detectionStarted = true;
+
+        detector.DetectionStarted += OnDetectionStarted;
+        try
+        {
+            Task<InputBindingCandidate?> capture = rebinding!.CaptureAsync(InputBindingId.Create("gameplay.jump.primary"));
+            await WaitUntilAsync(() => detectionStarted, "GUIDE 未进入改键检测阶段");
+            PushCancelKey(tree, pressed: true);
+            await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            PushCancelKey(tree, pressed: false);
+            await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            Assert(!tree.Paused, "改键期间的 Esc 触发了暂停");
+            rebinding.CancelCapture();
+            Assert(await capture is null, "Esc 被采集为新键");
+        }
+        finally
+        {
+            detector.DetectionStarted -= OnDetectionStarted;
+            if (rebinding!.IsCapturing)
+                rebinding.CancelCapture();
+        }
+    }
+
+    private static void PushCancelKey(SceneTree tree, bool pressed, bool echo = false)
+    {
+        using var key = new InputEventKey
+        {
+            Device = (int)InputEvent.DeviceIdKeyboard,
+            Keycode = Key.Escape,
+            PhysicalKeycode = Key.Escape,
+            Pressed = pressed,
+            Echo = echo,
+        };
+        tree.Root.PushInput(key);
+    }
+
+    private static void PushControllerButton(SceneTree tree, JoyButton button, bool pressed)
+    {
+        using var input = new InputEventJoypadButton { Device = 1, ButtonIndex = button, Pressed = pressed };
+        tree.Root.PushInput(input);
     }
 
     private async Task WaitForProcedureAsync<TProcedure>(IProcedureService procedures)

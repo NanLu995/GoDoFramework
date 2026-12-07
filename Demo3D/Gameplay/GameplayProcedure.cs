@@ -14,6 +14,8 @@ public sealed class GameplayProcedure : IProcedure
 
     private ProcedureContext? _context;
     private PauseModal? _pauseModal;
+    private IDisposable? _pauseRequest;
+    private UiScope<ReturnToMenuConfirmation>? _returnConfirmation;
     private int _collectedCount;
 
     public string Name => "Gameplay";
@@ -24,12 +26,14 @@ public sealed class GameplayProcedure : IProcedure
         _pauseModal = null;
         _collectedCount = 0;
         IUiService ui = context.GetService<IUiService>();
-        SceneTree tree = GetSceneTree();
+        context.LifetimeToken.Register(ReleasePause);
         context.RegisterCleanup(() =>
         {
-            tree.Paused = false;
-            ClosePauseModal(ui);
-            Input.MouseMode = Input.MouseModeEnum.Visible;
+            if (ReferenceEquals(_context, context))
+            {
+                _context = null;
+                CloseGameplayMenus(ui);
+            }
         });
         using (UiScope<LoadingOverlay> loading = ui.OpenScoped<LoadingOverlay>(
             Demo3DKeys.LoadingOverlay,
@@ -57,6 +61,7 @@ public sealed class GameplayProcedure : IProcedure
     public Task ExitAsync(ProcedureContext context)
     {
         _context = null;
+        CloseGameplayMenus(context.GetService<IUiService>());
         return Task.CompletedTask;
     }
 
@@ -71,6 +76,35 @@ public sealed class GameplayProcedure : IProcedure
             _context.TryRequestChange<ResultProcedure>();
     }
 
+    internal bool TryHandleCancel()
+    {
+        if (_context is not { } context)
+            return false;
+
+        IInputService input = context.GetService<IInputService>();
+        if (input.TryGetRebinding(out IInputRebinding? rebinding) && rebinding?.IsCapturing == true)
+            return false;
+
+        IUiService ui = context.GetService<IUiService>();
+        if (ui.TryGetTop(UiLayer.Modal, out Control? top))
+        {
+            if (top is ReturnToMenuConfirmation confirmation && ReferenceEquals(confirmation, _returnConfirmation?.View))
+            {
+                confirmation.Cancel();
+                return true;
+            }
+
+            if (top is not PauseModal pause || !ReferenceEquals(pause, _pauseModal))
+                return false;
+
+            pause.RequestResume();
+            return true;
+        }
+
+        OnPauseRequested(default);
+        return true;
+    }
+
     private void OnPauseRequested(PauseRequestedEvent _)
     {
         ProcedureContext context = RequireContext();
@@ -81,24 +115,84 @@ public sealed class GameplayProcedure : IProcedure
             Demo3DKeys.PauseModal,
             UiLayer.Modal);
         Input.MouseMode = Input.MouseModeEnum.Visible;
-        GetSceneTree().Paused = true;
+        _pauseRequest = Demo3DFlowCoordinator.AcquirePause(GetSceneTree());
     }
 
     private void OnResumeSelected(ResumeSelectedEvent _)
     {
+        if (_returnConfirmation is not null)
+            return;
+
         IUiService ui = RequireContext().GetService<IUiService>();
-        GetSceneTree().Paused = false;
         ClosePauseModal(ui);
-        Input.MouseMode = Input.MouseModeEnum.Captured;
+        ReleasePause();
+        if (!GetSceneTree().Paused)
+            Input.MouseMode = Input.MouseModeEnum.Captured;
     }
 
-    private void OnReturnToMenuSelected(ReturnToMenuSelectedEvent _)
+    private async void OnReturnToMenuSelected(ReturnToMenuSelectedEvent _)
     {
-        ProcedureContext context = RequireContext();
-        GetSceneTree().Paused = false;
-        ClosePauseModal(context.GetService<IUiService>());
-        Input.MouseMode = Input.MouseModeEnum.Visible;
-        context.TryRequestChange<MainMenuProcedure>();
+        if (_context is not { } context || _returnConfirmation is not null || !GodotObject.IsInstanceValid(_pauseModal))
+            return;
+
+        try
+        {
+            IUiService ui = context.GetService<IUiService>();
+            UiScope<ReturnToMenuConfirmation> scope = ui.OpenScoped<ReturnToMenuConfirmation>(
+                Demo3DKeys.ReturnToMenuConfirmation, UiLayer.Modal);
+            _returnConfirmation = scope;
+
+            ReturnToMenuDecision decision;
+            try
+            {
+                decision = await scope.View.Decision.WaitAsync(context.LifetimeToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            finally
+            {
+                if (ReferenceEquals(_returnConfirmation, scope))
+                {
+                    _returnConfirmation = null;
+                    if (!context.LifetimeToken.IsCancellationRequested)
+                        scope.Dispose();
+                }
+            }
+
+            if (decision == ReturnToMenuDecision.Confirm && ReferenceEquals(_context, context) &&
+                !context.LifetimeToken.IsCancellationRequested)
+            {
+                context.TryRequestChange<MainMenuProcedure>();
+            }
+        }
+        catch (Exception exception)
+        {
+            ErrorHub.Report(exception, nameof(GameplayProcedure), "处理返回主菜单确认");
+        }
+    }
+
+    private void CloseGameplayMenus(IUiService ui)
+    {
+        UiScope<ReturnToMenuConfirmation>? confirmation = _returnConfirmation;
+        _returnConfirmation = null;
+        try
+        {
+            confirmation?.Dispose();
+        }
+        finally
+        {
+            try
+            {
+                ClosePauseModal(ui);
+            }
+            finally
+            {
+                ReleasePause();
+                Input.MouseMode = Input.MouseModeEnum.Visible;
+            }
+        }
     }
 
     private void ClosePauseModal(IUiService ui)
@@ -107,6 +201,12 @@ public sealed class GameplayProcedure : IProcedure
             ui.TryClose(_pauseModal!);
 
         _pauseModal = null;
+    }
+
+    private void ReleasePause()
+    {
+        _pauseRequest?.Dispose();
+        _pauseRequest = null;
     }
 
     private ProcedureContext RequireContext() =>

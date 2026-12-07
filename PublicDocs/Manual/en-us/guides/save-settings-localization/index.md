@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/save-settings-localization/index.md
-translation_source_hash: sha256:c8697ab10fdb9166e30a6e55560bdd2f52a5ce8bfd4e86fee50186d5b2ed41d0
+translation_source_hash: sha256:cf7aed834ff543d59bd41ad0f200a32b6f2c3a4f6c933dce2e477c63f07444ff
 ---
 
 # Design Multi-Slot Saves, Cross-Platform Settings, and Localization
@@ -35,7 +35,7 @@ switch (result.Status)
 }
 ```
 
-NotFound is a normal result. `Exists` checks only whether a main file or backup exists; it does not prove that either is readable, so use `Load` as the authority. Deleting a slot attempts its main, backup, and temporary files and returns `false` when none exist. Require player confirmation first. If some files cannot be removed, `Delete` throws `SaveException` without restoring files already deleted; recheck the slot before deciding whether to retry or notify the player.
+NotFound is a normal result. `Exists` checks for the main file and its regular backup. Use `Load` to check whether a save can be read and `GetMigrationBackup` to inspect the dedicated migration backup. Deleting a slot attempts to remove the main file, both backup types, and temporary files. It returns `false` if no slot files exist. If a removal fails, `Delete` throws `SaveException`. Recheck the slot before retrying.
 
 ## 2. Let the Codec migrate versions
 
@@ -58,6 +58,21 @@ Do not overwrite the old file immediately after a successful read. Validate the 
 
 Field renames, enum reorderings, Resource-ID changes, and unit changes can all require migration. Debug and Release must use the same authoritative Codec and container format.
 
+### Ask the player before writing the new version
+
+Preview the main save when recovery could affect progress or the player needs to review the upgrade. Present `SourceVersion`, `TargetVersion`, and `Value` in the confirmation screen. Commit that same preview after the player confirms.
+
+```csharp
+ISaveMigrationService migration = Services.Get<ISaveMigrationService>();
+PreparedSaveMigration<GameSave>? prepared =
+    migration.PrepareMigration(slot1, CurrentVersion, GameSaveCodec.Instance);
+
+if (prepared is not null && await ConfirmUpgradeAsync(prepared))
+    migration.CommitMigration(prepared);
+```
+
+Implement `ConfirmUpgradeAsync` in the game. If the save is already current, load it normally. If the source changed before commit, prepare a new preview and confirm again. Run preparation and commit on the Godot main thread.
+
 ## 3. Understand backup recovery
 
 Save first writes and rereads `.tmp`, promotes a healthy old main file to `.bak`, and commits the new file. A corrupt main file never replaces a healthy backup.
@@ -69,6 +84,8 @@ Save first writes and rereads `.tmp`, promotes a healthy old main file to `.bak`
 3. Write a new main file at the next safe save point.
 
 Both files corrupt, Codec failure, and I/O failure throw `SaveException`. Report once at the boundary that can retry, choose another slot, or return to title.
+
+Migration keeps a dedicated copy of the original save. Ordinary saves keep that copy in place. Use `migration.GetMigrationBackup(slot1)` to display its version and timestamp. After the player confirms, call `migration.RestoreMigrationBackup(slot1)` to restore the original bytes, then load using the corresponding version.
 
 ## 4. Control save frequency and payload
 

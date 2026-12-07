@@ -112,6 +112,7 @@ public sealed partial class UiService : Node
                 focusTarget.IsQueuedForDeletion() ||
                 !focusTarget.IsInsideTree() ||
                 !focusTarget.IsVisibleInTree() ||
+                focusTarget is BaseButton { Disabled: true } ||
                 focusTarget.GetFocusModeWithOverride() == Control.FocusModeEnum.None ||
                 !Contains(view, focusTarget))
             {

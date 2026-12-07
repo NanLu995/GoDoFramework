@@ -72,7 +72,7 @@ GitHub Actions 的 `Core Verification` 工作流从 `GoDoFramework.csproj` 读�
 
 `SchedulerRuntimeRegression` 使用 Autoload 注册的 `ISchedulerService` 验证真实 Process/Physics 采样、TimeScale、SceneTree 暂停、Owner 退出与服务退出清理。该场景包含短暂真实等待，外层 runner 超时仍是最终卡死保护。
 
-`GoDoRuntimeLifecycleRegression` 验证正常启动时的长期服务注册、未观察任务异常诊断、Runtime 与 UiRoot 关闭清理、错误节点配置的 Fatal 报告与半初始化回滚，以及清理后重新实例化 Runtime。测试会报告一条构造的任务异常和一条预期的初始化 Fatal，最终以 4/4 和进程退出码判断结果。
+`GoDoRuntimeLifecycleRegression` 验证正常启动、长期服务注册、未观察任务异常诊断、关闭顺序、Procedure 取消回调失败后的清理，以及节点配置错误和部分服务已注册时的初始化回滚。测试会输出预期的注入异常，最终以 6/6 和进程退出码判断结果。
 
 已经完成编译时可使用 `--skip-build` 跳过集成工作区构建。每个场景默认超时 60 秒，可通过 `--timeout` 调整。
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Godot;
 using GoDo;
 
@@ -6,12 +7,16 @@ using GoDo;
 
 namespace Demo3D;
 
-/// <summary>在主场景之外观察 Demo3D 流程失败，并提供单次主菜单恢复入口。</summary>
+/// <summary>协调 Demo3D 跨主场景的返回输入和流程失败恢复。</summary>
 internal sealed partial class Demo3DFlowCoordinator : Node
 {
     private const string CoordinatorName = "Demo3DFlowCoordinator";
+    private static readonly StringName CancelAction = "ui_cancel";
 
     private IProcedureService? _procedures;
+    private InputEventJoypadButton? _cancelBinding;
+    private readonly HashSet<PauseRequest> _pauseRequests = new();
+    private bool _pausedBeforeRequests;
 
     public static void EnsureInstalled(SceneTree tree)
     {
@@ -25,13 +30,18 @@ internal sealed partial class Demo3DFlowCoordinator : Node
                 $"SceneTree.Root 已存在同名节点: {CoordinatorName}");
         }
 
-        tree.Root.AddChild(new Demo3DFlowCoordinator { Name = CoordinatorName });
+        tree.Root.AddChild(new Demo3DFlowCoordinator
+        {
+            Name = CoordinatorName,
+            ProcessMode = ProcessModeEnum.Always,
+        });
     }
 
     public override void _Ready()
     {
         _procedures = Services.Get<IProcedureService>();
         _procedures.RequestedChangeFailed += OnRequestedChangeFailed;
+        _cancelBinding = AddControllerBinding(CancelAction, JoyButton.B);
     }
 
     public override void _ExitTree()
@@ -40,6 +50,71 @@ internal sealed partial class Demo3DFlowCoordinator : Node
             _procedures.RequestedChangeFailed -= OnRequestedChangeFailed;
 
         _procedures = null;
+        RemoveControllerBinding(CancelAction, _cancelBinding);
+        _cancelBinding = null;
+        if (_pauseRequests.Count > 0)
+        {
+            _pauseRequests.Clear();
+            GetTree().Paused = _pausedBeforeRequests;
+        }
+    }
+
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (@event.IsActionPressed(CancelAction) &&
+            _procedures is { IsChanging: false, Current: GameplayProcedure gameplay } &&
+            gameplay.TryHandleCancel())
+        {
+            GetViewport().SetInputAsHandled();
+        }
+    }
+
+    internal static InputEventJoypadButton? AddControllerBinding(StringName action, JoyButton button)
+    {
+        var binding = new InputEventJoypadButton { ButtonIndex = button, Device = -1 };
+        if (InputMap.ActionHasEvent(action, binding))
+        {
+            binding.Dispose();
+            return null;
+        }
+
+        InputMap.ActionAddEvent(action, binding);
+        return binding;
+    }
+
+    internal static void RemoveControllerBinding(StringName action, InputEventJoypadButton? binding)
+    {
+        if (binding is null)
+            return;
+
+        InputMap.ActionEraseEvent(action, binding);
+        binding.Dispose();
+    }
+
+    internal static IDisposable AcquirePause(SceneTree tree)
+    {
+        Demo3DFlowCoordinator coordinator = tree.Root.GetNodeOrNull<Demo3DFlowCoordinator>(CoordinatorName) ??
+            throw new InvalidOperationException("Demo3D 流程协调器尚未安装。");
+        if (coordinator._pauseRequests.Count == 0)
+        {
+            coordinator._pausedBeforeRequests = tree.Paused;
+            tree.Paused = true;
+        }
+
+        var request = new PauseRequest(coordinator);
+        coordinator._pauseRequests.Add(request);
+        return request;
+    }
+
+    private void ReleasePause(PauseRequest request)
+    {
+        if (_pauseRequests.Remove(request) && _pauseRequests.Count == 0)
+            GetTree().Paused = _pausedBeforeRequests;
+    }
+
+    private sealed class PauseRequest(Demo3DFlowCoordinator owner) : IDisposable
+    {
+        public void Dispose() => owner.ReleasePause(this);
     }
 
     private async void OnRequestedChangeFailed(ProcedureChangeException exception)

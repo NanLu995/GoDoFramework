@@ -14,6 +14,32 @@ sys.path.insert(0, str(REPOSITORY_ROOT / "PublicDocs"))
 import build_docs  # noqa: E402
 
 
+class MainMenuUiExampleTests(unittest.TestCase):
+    def test_renders_compiled_region_without_indentation(self) -> None:
+        source = "    #region MainMenuUiScope\n        ui.Open(key, layer);\n    #endregion\n"
+        markdown = f"# UI\n\n{build_docs.MAIN_MENU_UI_MARKER}\n"
+        self.assertEqual(
+            build_docs.render_main_menu_ui_example(markdown, source),
+            "# UI\n\n```csharp\nui.Open(key, layer);\n```\n",
+        )
+
+    def test_rejects_invalid_regions_and_placeholders(self) -> None:
+        marker = build_docs.MAIN_MENU_UI_MARKER
+        region = "#region MainMenuUiScope\nui.Open(key, layer);\n#endregion\n"
+        cases = (
+            (marker, ""),
+            (marker, region * 2),
+            (marker, "#region MainMenuUiScope\n\n#endregion\n"),
+            (marker, "#region MainMenuUiScope\nui.Open(key, layer);\n"),
+            ("", region),
+            (marker * 2, region),
+        )
+        for markdown, source in cases:
+            with self.subTest(markdown=markdown, source=source):
+                with self.assertRaises(RuntimeError):
+                    build_docs.render_main_menu_ui_example(markdown, source)
+
+
 class CoverageValidationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()

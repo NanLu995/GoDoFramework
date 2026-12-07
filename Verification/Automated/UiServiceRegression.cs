@@ -61,8 +61,9 @@ public sealed partial class UiServiceRegression : Node
             await RunAsync("指定与批量关闭", VerifySpecifiedAndBatchClose);
             await RunAsync("关闭并返回到目标界面", VerifyCloseTo);
             await RunAsync("键盘与手柄焦点行为", VerifyFocusBehavior);
+            await RunAsync("缓存重开时丢弃失效焦点", VerifyInvalidCachedFocus);
 
-            GD.Print($"[UiServiceRegression] PASS ({_passed}/21)");
+            GD.Print($"[UiServiceRegression] PASS ({_passed}/22)");
             GetTree().Quit(0);
         }
         catch (Exception exception)
@@ -1360,6 +1361,50 @@ public sealed partial class UiServiceRegression : Node
             $"ModalRestore={modalFocusRestored}; " +
             $"CachedRestore={cachedFocusRestored}");
         viewport.GuiReleaseFocus();
+    }
+
+    private async Task VerifyInvalidCachedFocus()
+    {
+        await VerifyInvalidCachedFocus("已禁用", button => button.Disabled = true, button => button.Disabled = false);
+        await VerifyInvalidCachedFocus("已隐藏", button => button.Hide(), button => button.Show());
+        await VerifyInvalidCachedFocus("已释放", button => button.QueueFree());
+    }
+
+    private async Task VerifyInvalidCachedFocus(string state, Action<Button> invalidate, Action<Button>? makeValid = null)
+    {
+        Viewport viewport = GetViewport();
+        Button remembered = null!;
+        Button fallback = null!;
+        UiConfigurableControl view = _ui.Open<UiConfigurableControl>(
+            ReusableViewId,
+            control =>
+            {
+                remembered = AddFocusButton(control, "RememberedFocus");
+                fallback = AddFocusButton(control, "FallbackFocus");
+            });
+        remembered.GrabFocus();
+        Assert(viewport.GuiGetFocusOwner() == remembered, "缓存前未获得用于记录的焦点");
+        _ui.Close(view);
+        Assert(_ui.HasCachedInstance(ReusableViewId), "焦点实验未缓存 View");
+
+        invalidate(remembered);
+        await NextFrame();
+        Assert(_ui.Open<UiConfigurableControl>(ReusableViewId) == view, "焦点实验未复用原实例");
+        Assert(viewport.GuiGetFocusOwner() is null, $"缓存重开时恢复了{state}控件的焦点");
+
+        if (makeValid is not null)
+        {
+            makeValid(remembered);
+            _ui.Close(view);
+            _ui.Open<UiConfigurableControl>(ReusableViewId);
+            Assert(viewport.GuiGetFocusOwner() is null, $"{state}期间的焦点书签未被丢弃");
+        }
+
+        fallback.GrabFocus();
+        Assert(viewport.GuiGetFocusOwner() == fallback, "业务无法为缓存 View 重新设置焦点");
+        _ui.Close(view);
+        Assert(_ui.ClearCachedInstance(ReusableViewId), "焦点实验未清理 View 缓存");
+        await NextFrame();
     }
 
     private static Button AddFocusButton(Node parent, string name)
