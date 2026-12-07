@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <GoDoIncludeGuideInput Condition="'$(GoDoIncludeGuideInput)' == '' and Exists('$(MSBuildProjectDirectory)/addons/guideCS/plugin.cfg') and Exists('$(MSBuildProjectDirectory)/addons/guideCS/guide/plugin.cfg')">true</GoDoIncludeGuideInput>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(GoDoIncludeGuideInput)' != 'true'">
+    <Compile Remove="addons/guideCS/**/*.cs" />
+    <Compile Remove="addons/godo_framework/Integrations/GuideInput/**/*.cs" />
+  </ItemGroup>
+</Project>

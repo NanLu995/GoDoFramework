@@ -10,7 +10,7 @@
 
 - 项目使用快速开始页声明的 Godot .NET 版本。
 - 根目录恰好一份 `.csproj`，并已完成 Debug 编译。
-- `addons/godo_framework/Core/GoDoRuntime.tscn` 存在。
+- `addons/godo_framework/Bootstrap/GoDoRuntime.tscn` 存在。沿用旧 Autoload 路径的项目还应确认 `addons/godo_framework/Core/GoDoRuntime.tscn` 存在。
 - Autoload 中没有其他项目占用 `GoDoRuntime`，也没有其他名称指向同一路径。
 
 **解决：**先修复 Setup 中最靠前的错误并刷新。不要手工添加第二个 Runtime。完整流程见[安装、升级与卸载](../getting-started/install-upgrade-uninstall.md)。

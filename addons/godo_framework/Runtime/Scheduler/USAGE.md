@@ -73,6 +73,8 @@ await scheduler.DelayAsync(1.0, ScheduleOptions.RealTime, cancellation.Token);
 
 ## 失败语义与生命周期
 
+人工时钟和任务队列可由纯 .NET 探针运行。Godot 适配层负责验证场景 Owner、订阅退树和复制 Debug 诊断信息，并在退树时按句柄取消任务。
+
 - 非有限或负延迟抛 `ArgumentOutOfRangeException`；重复间隔还必须大于 0。`ScheduleOptions` 的 Clock 或 Phase 不是已定义枚举值时也抛同类异常。
 - callback 为 null 时抛 `ArgumentNullException`。
 - Owner 已失效时抛 `ArgumentException`；Owner 有效但尚未进入场景树时抛 `InvalidOperationException`。Owner 在创建任务时校验，而不是在构造 `ScheduleOptions` 时校验。

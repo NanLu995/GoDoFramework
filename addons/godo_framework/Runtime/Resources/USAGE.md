@@ -118,6 +118,8 @@ private void OnProgressChanged(float progress)
 
 ## 自动回归验证
 
+CoreProbe 可在普通 .NET 下验证资源键的规范化与拒绝、映射覆盖和告警顺序，以及失败加载后的可查询状态。Godot 场景回归继续覆盖 UID 查询和 Resource Manifest 的适配行为。
+
 `Verification/Automated/ResourceKeyRegression.tscn` 验证合法路径规范化、空白与非法前缀拒绝、非规范路径、父目录跳转、区分大小写的相等性、默认值、哈希集合、`uid://` 创建与空 UID 拒绝，以及 UID 反查失败时的路径回退。
 
 ```powershell

@@ -47,7 +47,7 @@ config/features=PackedStringArray("4.7", "C#")
 
 [autoload]
 
-GoDoRuntime="*res://addons/godo_framework/Core/GoDoRuntime.tscn"
+GoDoRuntime="*res://addons/godo_framework/Bootstrap/GoDoRuntime.tscn"
 
 [dotnet]
 
@@ -68,6 +68,7 @@ PROJECT_FILE = f"""<Project Sdk="Godot.NET.Sdk/{GODOT_VERSION}">
     <TargetFramework>net10.0</TargetFramework>
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
+  <Import Project="addons/godo_framework/GoDo.props" />
 </Project>
 """
 

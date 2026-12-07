@@ -7,7 +7,7 @@ using Godot;
 namespace GoDo;
 
 /// <summary>集中采样单个输入后端并维护当前帧快照与 Context 栈。</summary>
-public sealed class InputService : IInputService
+public sealed class InputService : IInputService, IInputFrameSource, IInputContextOwner, IInputRouterHost
 {
     private readonly Dictionary<InputActionId, int> _actionIndices = new();
     private readonly HashSet<InputContextId> _knownContexts = new();
@@ -21,9 +21,9 @@ public sealed class InputService : IInputService
     private ulong _contextRevision;
     private bool _hasSample;
 
-    internal ulong ContextRevision => _contextRevision;
+    ulong IInputRouterHost.ContextRevision => _contextRevision;
 
-    internal IReadOnlyList<InputActionDescriptor> ActionDescriptors =>
+    IReadOnlyList<InputActionDescriptor> IInputRouterHost.ActionDescriptors =>
         _backend?.Actions ?? Array.Empty<InputActionDescriptor>();
 
     /// <inheritdoc />
@@ -273,7 +273,7 @@ public sealed class InputService : IInputService
             InputActionState previous = _states[index];
             _states[index] = new InputActionState(
                 previous.ValueType,
-                sample.Value,
+                sample.NumericsValue,
                 sample.Pressed,
                 justPressed: sample.Pressed && !previous.Pressed,
                 justReleased: !sample.Pressed && previous.Pressed,
@@ -313,7 +313,7 @@ public sealed class InputService : IInputService
             _contextRevision++;
     }
 
-    internal bool ReleaseContextLease(ulong token)
+    bool IInputContextOwner.ReleaseContextLease(ulong token)
     {
         MainThreadGuard.VerifyAccess();
         int found = -1;
@@ -369,7 +369,7 @@ public sealed class InputService : IInputService
             actions[item.Value] = new InputDebugActionEntry(
                 item.Key,
                 state.ValueType,
-                state.Value,
+                new Vector3(state.Value.X, state.Value.Y, state.Value.Z),
                 state.Pressed,
                 state.JustPressed,
                 state.JustReleased,
@@ -398,7 +398,7 @@ public sealed class InputService : IInputService
     }
 #endif
 
-    internal ref readonly InputActionState Resolve(InputActionId action, ulong sequence)
+    ref readonly InputActionState IInputFrameSource.Resolve(InputActionId action, ulong sequence)
     {
         MainThreadGuard.VerifyAccess();
         if (sequence != _sequence || !_hasSample)
@@ -411,7 +411,7 @@ public sealed class InputService : IInputService
         return ref _states[index];
     }
 
-    internal bool TryResolveActionIndex(InputActionId action, out int index)
+    bool IInputRouterHost.TryResolveActionIndex(InputActionId action, out int index)
     {
         MainThreadGuard.VerifyAccess();
         VerifyReady();
@@ -557,7 +557,7 @@ public sealed class InputService : IInputService
 
             states[index] = new InputActionState(
                 descriptor.ValueType,
-                Vector3.Zero,
+                System.Numerics.Vector3.Zero,
                 false,
                 false,
                 false,
@@ -660,40 +660,5 @@ public sealed class InputService : IInputService
         Base,
         Legacy,
         Lease,
-    }
-}
-
-internal readonly struct InputActionState
-{
-    public InputActionValueType ValueType { get; }
-    public Vector3 Value { get; }
-    public bool Pressed { get; }
-    public bool JustPressed { get; }
-    public bool JustReleased { get; }
-    public InputActionStatus Status { get; }
-    public InputActionTransitions Transitions { get; }
-    public float ElapsedSeconds { get; }
-    public float ElapsedRatio { get; }
-
-    public InputActionState(
-        InputActionValueType valueType,
-        Vector3 value,
-        bool pressed,
-        bool justPressed,
-        bool justReleased,
-        InputActionStatus status,
-        InputActionTransitions transitions,
-        float elapsedSeconds,
-        float elapsedRatio)
-    {
-        ValueType = valueType;
-        Value = value;
-        Pressed = pressed;
-        JustPressed = justPressed;
-        JustReleased = justReleased;
-        Status = status;
-        Transitions = transitions;
-        ElapsedSeconds = elapsedSeconds;
-        ElapsedRatio = elapsedRatio;
     }
 }

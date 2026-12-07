@@ -8,14 +8,23 @@ using Godot;
 
 namespace GoDo;
 
-public sealed partial class DebuggerOverlay : CanvasLayer
+internal static partial class DebuggerPanelCatalog
+{
+    static partial void RegisterIntegrations(DebuggerOverlay overlay, Action<IDebugPanel> register) =>
+        register(new FrifloEcsDebugPanel(overlay));
+}
+
+internal sealed class FrifloEcsDebugPanel : IDebugPanel
 {
     private const string EcsDashboardNodePath = "Panel/Margin/VBox/Body/Page/EcsDashboard";
     private const int MaxDisplayedEcsWorlds = 32;
     private const int MaxDisplayedEcsSystems = 128;
 
     private readonly TreeItem?[] _ecsSystemItems = new TreeItem?[MaxDisplayedEcsSystems];
-    private Control? _ecsDashboard;
+    public string Path => "Runtime/ECS";
+    public string GroupTitle => "运行时";
+    public string Title => "ECS";
+    public Control Content { get; }
     private Label? _ecsWorldsValue;
     private Label? _ecsRunningValue;
     private Label? _ecsEntitiesValue;
@@ -25,9 +34,9 @@ public sealed partial class DebuggerOverlay : CanvasLayer
     private Label? _ecsSystemStatus;
     private Tree? _ecsSystemTree;
 
-    partial void CacheIntegrationPages()
+    internal FrifloEcsDebugPanel(DebuggerOverlay overlay)
     {
-        _ecsDashboard = GetNodeOrNull<Control>(EcsDashboardNodePath)
+        Content = overlay.GetNodeOrNull<Control>(EcsDashboardNodePath)
             ?? throw new InvalidOperationException($"DebuggerOverlay 场景缺少节点：{EcsDashboardNodePath}");
         _ecsWorldsValue = GetRequiredEcsNode<Label>("Summary/WorldsCard/Content/Value");
         _ecsRunningValue = GetRequiredEcsNode<Label>("Summary/RunningCard/Content/Value");
@@ -41,22 +50,9 @@ public sealed partial class DebuggerOverlay : CanvasLayer
         ConfigureEcsSystemTree();
     }
 
-    partial void RegisterIntegrationPages()
-    {
-        RegisterPage("Runtime/ECS", "运行时", "ECS", RefreshEcsDashboard);
-    }
-
-    partial void ApplyIntegrationPageContentVisibility(DebuggerPage page, bool showReadFailure)
-    {
-        bool visible = string.Equals(page.Path, "Runtime/ECS", StringComparison.Ordinal) && !showReadFailure;
-        if (IsInstanceValid(_ecsDashboard))
-            _ecsDashboard.Visible = visible;
-        _integrationPageContentVisible = visible;
-    }
-
     private T GetRequiredEcsNode<T>(string relativePath) where T : Node
     {
-        return _ecsDashboard!.GetNodeOrNull<T>(relativePath)
+        return Content.GetNodeOrNull<T>(relativePath)
             ?? throw new InvalidOperationException($"ECS 调试页面缺少节点：{relativePath}");
     }
 
@@ -98,7 +94,7 @@ public sealed partial class DebuggerOverlay : CanvasLayer
         _ecsSystemTree.SetColumnCustomMinimumWidth(5, 86);
     }
 
-    private void RefreshEcsDashboard()
+    public void Refresh()
     {
         EcsWorldDebugSnapshot snapshot = EcsWorldDebugRegistry.GetSnapshot(
             MaxDisplayedEcsWorlds,
@@ -174,7 +170,7 @@ public sealed partial class DebuggerOverlay : CanvasLayer
                 item.SetText(4, system.HasPerformance
                     ? system.UpdateCount.ToString(CultureInfo.InvariantCulture)
                     : "—");
-                item.SetText(5, system.HasPerformance ? FormatBytes(system.LastAllocatedBytes) : "—");
+                item.SetText(5, system.HasPerformance ? DebuggerOverlay.FormatBytes(system.LastAllocatedBytes) : "—");
                 if (!system.IsEnabled)
                     item.SetCustomColor(1, new Color(0.96f, 0.75f, 0.32f));
             }

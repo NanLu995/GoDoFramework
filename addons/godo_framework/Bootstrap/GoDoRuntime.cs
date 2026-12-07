@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using Godot;
 
 #nullable enable
@@ -82,6 +83,7 @@ public sealed partial class GoDoRuntime : Node
 
         _instance = this;
         MainThreadGuard.Initialize();
+        DiagnosticOutput.SetSink(WriteGodotDiagnostic);
         ResourceHub.Initialize();
         _fileLogWriter = new RollingFileLogWriter(
             ProjectSettings.GlobalizePath("user://logs"));
@@ -127,6 +129,7 @@ public sealed partial class GoDoRuntime : Node
     private void InitializeServices()
     {
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
         _subscribed = true;
 
         if (_localizationService == null)
@@ -159,24 +162,8 @@ public sealed partial class GoDoRuntime : Node
         _uiService.Initialize(_uiRoot);
         CallDeferred(MethodName.ReparentUiRoot);
 
-        Services.Register<ISchedulerService>(_schedulerService);
-        Services.Register<ISceneService>(_sceneService);
-        _cameraService = new CameraService();
-        Services.Register<ICameraService>(_cameraService);
-        _inputService = new InputService();
-        Services.Register<IInputService>(_inputService);
-        _inputActionRouter = new InputActionRouter(_inputService);
-        Services.Register<IInputActionRouter>(_inputActionRouter);
-        Services.Register<IAudioService>(_audioService);
-        Services.Register<ILocalizationService>(_localizationService);
-        Services.Register<IDataTableService>(_dataTableService);
-        Services.Register<IUiService>(_uiService);
-        _saveService = new SaveService();
-        Services.Register<ISaveService>(_saveService);
-        _settingsService = new SettingsService(_audioService, _saveService, _localizationService);
-        Services.Register<ISettingsService>(_settingsService);
-        _procedureService = new ProcedureService();
-        Services.Register<IProcedureService>(_procedureService);
+        foreach (RuntimeModule module in Modules)
+            module.Register(this);
 
 #if DEBUG
         PackedScene debuggerScene = ResourceHub.Load<PackedScene>(DebuggerSceneKey);
@@ -191,22 +178,8 @@ public sealed partial class GoDoRuntime : Node
     /// <param name="delta">Godot 传入的当前 Process 帧间隔秒数；本实现不读取该值。</param>
     public override void _Process(double delta)
     {
-        ResourceHub.Update();
-        if (_inputService?.IsReady == true)
-        {
-            _inputService.Update();
-            _inputActionRouter?.Dispatch(_inputService.Frame);
-        }
-        ErrorHub.FlushPending();
-        if (_fileLogWriter?.TryConsumeFailure(out string failureMessage) == true)
-            ErrorHub.Warn(failureMessage, "LogFile");
-        if (_fileLogWriter?.TryConsumeDroppedLineCount(out int droppedLineCount) == true)
-        {
-            ErrorHub.Warn(
-                $"文件日志队列已满，丢弃 {droppedLineCount} 条日志。",
-                "LogFile",
-                context: $"QueueCapacity={RollingFileLogWriter.DefaultQueueCapacity}");
-        }
+        foreach (Action<GoDoRuntime> update in FrameUpdates)
+            update(this);
     }
 
     /// <inheritdoc />
@@ -220,56 +193,14 @@ public sealed partial class GoDoRuntime : Node
         if (_subscribed)
         {
             AppDomain.CurrentDomain.UnhandledException -= OnDomainUnhandledException;
+            TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
             _subscribed = false;
         }
 
         if (_instance == this)
         {
-            if (IsInstanceValid(_schedulerService))
-            {
-                _schedulerService.Shutdown();
-                Services.Unregister<ISchedulerService>(_schedulerService);
-            }
-            if (_procedureService != null)
-            {
-                _procedureService.Shutdown();
-                Services.Unregister<IProcedureService>(_procedureService);
-            }
-            if (_settingsService != null)
-            {
-                _settingsService.Shutdown();
-                Services.Unregister<ISettingsService>(_settingsService);
-            }
-            if (_saveService != null)
-                Services.Unregister<ISaveService>(_saveService);
-            if (IsInstanceValid(_uiService))
-                Services.Unregister<IUiService>(_uiService);
-            if (IsInstanceValid(_dataTableService))
-            {
-                _dataTableService.Shutdown();
-                Services.Unregister<IDataTableService>(_dataTableService);
-            }
-            if (IsInstanceValid(_audioService))
-                Services.Unregister<IAudioService>(_audioService);
-            if (_localizationService != null)
-                Services.Unregister<ILocalizationService>(_localizationService);
-            if (_inputActionRouter != null)
-            {
-                _inputActionRouter.Shutdown();
-                Services.Unregister<IInputActionRouter>(_inputActionRouter);
-            }
-            if (_inputService != null)
-            {
-                _inputService.Shutdown();
-                Services.Unregister<IInputService>(_inputService);
-            }
-            if (_cameraService != null)
-            {
-                _cameraService.Shutdown();
-                Services.Unregister<ICameraService>(_cameraService);
-            }
-            if (IsInstanceValid(_sceneService))
-                Services.Unregister<ISceneService>(_sceneService);
+            foreach (RuntimeModule module in ShutdownModules)
+                module.Stop(this);
 
             Services.Clear();
             if (IsInstanceValid(_uiRoot))
@@ -277,21 +208,10 @@ public sealed partial class GoDoRuntime : Node
             ResourceHub.Shutdown();
             LogHub.Shutdown();
             ErrorHub.Shutdown();
+            DiagnosticOutput.SetSink(null);
             _fileLogWriter = null;
             _instance = null;
-            _schedulerService = null;
-            _sceneService = null;
-            _cameraService = null;
-            _inputService = null;
-            _inputActionRouter = null;
-            _audioService = null;
-            _uiService = null;
             _uiRoot = null;
-            _saveService = null;
-            _localizationService = null;
-            _dataTableService = null;
-            _settingsService = null;
-            _procedureService = null;
 #if DEBUG
             _debuggerOverlay = null;
 #endif
@@ -308,6 +228,28 @@ public sealed partial class GoDoRuntime : Node
         if (_uiRoot.GetParent() != root)
             _uiRoot.Reparent(root);
     }
+
+    private static void WriteGodotDiagnostic(DiagnosticOutputKind kind, string message)
+    {
+        switch (kind)
+        {
+            case DiagnosticOutputKind.Information:
+                GD.Print(message);
+                break;
+            case DiagnosticOutputKind.Warning:
+                GD.PushWarning(message);
+                break;
+            case DiagnosticOutputKind.Error:
+                GD.PushError(message);
+                break;
+            case DiagnosticOutputKind.FallbackError:
+                GD.PrintErr(message);
+                break;
+        }
+    }
+
+    internal static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs args) =>
+        ErrorHub.Report(args.Exception, "Runtime", context: "UnobservedTaskException");
 
     private static void OnDomainUnhandledException(
         object sender,

@@ -59,7 +59,7 @@ GUIDE Input、Phantom Camera 与 Friflo ECS 适配分别使用独立叠加包，
 - 添加 NuGet 包。
 - 复制工作仓库的构建配置。
 
-在“项目配置 → C# 项目”中可检查当前已安装的 GUIDE、Phantom Camera、Friflo ECS 适配和 Release Debugger 裁剪。只有根目录唯一普通 `.csproj` 缺少 GoDo 自有规则时，才可在查看精确变更后确认修复；工具先创建非覆盖 `.godo-backup`。多个项目、中央包管理、非 Godot SDK 和冲突配置只报告，不写入。
+在“项目配置 → C# 项目”中检查可选集成和 Release Debugger 裁剪。普通单项目首次配置时，可以预览并确认加入 `<Import Project="addons/godo_framework/GoDo.props" />`。已有内联规则仍可继续使用。写入前会创建非覆盖 `.godo-backup`。多个项目、中央包管理、非 Godot SDK 和冲突配置保持只读。
 
 设置窗口会把以下情况显示为错误：根目录缺少 `.csproj`、存在多份 `.csproj`、尚无 Debug 程序集，或框架源码比现有程序集更新。
 
@@ -87,7 +87,7 @@ GoDo Framework → 打开 GoDo Framework... → 项目配置 → Runtime → 打
 
 ```text
 名称：GoDoRuntime
-路径：res://addons/godo_framework/Core/GoDoRuntime.tscn
+路径：res://addons/godo_framework/Bootstrap/GoDoRuntime.tscn
 ```
 
 安装前会重新检查实际状态，成功后也会再次读取项目配置确认结果。已经正确安装时不会重复写入。
@@ -162,7 +162,7 @@ GoDoFramework 版本与 Godot 版本是两套独立版本号。框架包在 `add
 8. 重新生成 DataTable 等生成物，并验证可选集成。
 9. 运行游戏项目的自动测试和关键场景人工验收。
 
-只要名称和路径仍匹配，升级不会要求重新安装 GoDoRuntime。插件不会静默修改业务代码或迁移 public API 调用。
+已有项目若使用 `res://addons/godo_framework/Core/GoDoRuntime.tscn`，完整替换框架后可继续使用现有注册，无需改路径或重新安装。每个项目只保留一个 `GoDoRuntime` Autoload。
 
 ### 如果业务修改过框架目录
 
@@ -195,7 +195,7 @@ GoDoFramework 版本与 Godot 版本是两套独立版本号。框架包在 `add
 
 成功移除时提示框显示“GoDoRuntime Autoload 已卸载，框架文件未删除。”。如果看到“卸载调用已完成，但复查未通过”，先保留框架目录，查看检查结果和编辑器输出；只有确认精确匹配的 Autoload 已消失后，才继续禁用插件和删除目录。
 
-卸载按钮只移除名称为 `GoDoRuntime` 且精确指向框架 Runtime 场景的 Autoload。路径不匹配、同一路径存在其他名称或项目配置不可读时会拒绝操作，避免误删其他项目设置。
+卸载按钮只移除名为 `GoDoRuntime` 且指向框架新路径或旧路径的 Autoload。路径不匹配、任一框架路径被其他名称重复注册或项目配置不可读时会拒绝操作。
 
 插件不会删除框架文件、业务场景、资源清单、存档、输入映射或导出预设。删除哪些游戏数据由项目自己决定。
 

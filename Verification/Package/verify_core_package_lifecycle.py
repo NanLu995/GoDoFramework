@@ -20,13 +20,16 @@ RELEASE_SCRIPT = REPOSITORY_ROOT / "release" / "release.py"
 PROJECT_NAME = "GoDoCorePackageLifecycle"
 HISTORICAL_TAG = "v0.7.0"
 FRAMEWORK_RELATIVE_PATH = Path("addons") / "godo_framework"
-RUNTIME_SCENE_PATH = "res://addons/godo_framework/Core/GoDoRuntime.tscn"
+RUNTIME_SCENE_PATH = "res://addons/godo_framework/Bootstrap/GoDoRuntime.tscn"
+LEGACY_RUNTIME_SCENE_PATH = "res://addons/godo_framework/Core/GoDoRuntime.tscn"
 PLUGIN_CONFIG_PATH = "res://addons/godo_framework/plugin.cfg"
 CONFLICT_SCENE_PATH = "res://ConflictRuntime.tscn"
 PASS_MARKERS = {
     "install": "[CorePackageLifecycle] INSTALL PASS",
+    "install-legacy": "[CorePackageLifecycle] INSTALL PASS",
     "health": "[CorePackageLifecycle] HEALTH PASS",
     "conflict": "[CorePackageLifecycle] CONFLICT PASS",
+    "duplicate": "[CorePackageLifecycle] DUPLICATE PASS",
     "uninstall": "[CorePackageLifecycle] UNINSTALL PASS",
 }
 
@@ -100,8 +103,8 @@ public sealed partial class CoreSmoke : Node
             string mode = FileAccess.GetFileAsString("res://upgrade-mode.txt").Trim();
             if (mode == "write")
                 WriteHistoricalData(saves, settings);
-            else if (mode == "read")
-                ReadHistoricalData(saves, settings);
+            else if (mode == "read" || mode == "read-and-clean")
+                ReadHistoricalData(saves, settings, mode == "read-and-clean");
             else
                 throw new InvalidOperationException($"Unknown upgrade mode: {mode}");
 
@@ -130,7 +133,7 @@ public sealed partial class CoreSmoke : Node
         GD.Print("[CorePackageLifecycle] v0.7.0 DATA WRITE PASS");
     }
 
-    private static void ReadHistoricalData(ISaveService saves, ISettingsService settings)
+    private static void ReadHistoricalData(ISaveService saves, ISettingsService settings, bool cleanup)
     {
         if (settings.LoadAndApply() != SettingsLoadStatus.Loaded)
             throw new InvalidOperationException("Historical settings were not loaded.");
@@ -150,8 +153,11 @@ public sealed partial class CoreSmoke : Node
             throw new InvalidOperationException("Historical save data changed after upgrade.");
         }
 
-        saves.Delete(HistoricalSlot);
-        saves.Delete(SettingsSlot);
+        if (cleanup)
+        {
+            saves.Delete(HistoricalSlot);
+            saves.Delete(SettingsSlot);
+        }
         GD.Print("[CorePackageLifecycle] HISTORICAL DATA READ PASS");
     }
 
@@ -187,7 +193,8 @@ extends SceneTree
 
 const MENU_BUTTON_NAME := "GoDoFrameworkToolbarMenu"
 const AUTOLOAD_SETTING := "autoload/GoDoRuntime"
-const RUNTIME_SCENE_PATH := "res://addons/godo_framework/Core/GoDoRuntime.tscn"
+const RUNTIME_SCENE_PATH := "res://addons/godo_framework/Bootstrap/GoDoRuntime.tscn"
+const LEGACY_RUNTIME_SCENE_PATH := "res://addons/godo_framework/Core/GoDoRuntime.tscn"
 const CONFLICT_SCENE_PATH := "res://ConflictRuntime.tscn"
 const PLUGIN_ID := "godo_framework"
 const MODE_PATH := "res://lifecycle-mode.txt"
@@ -204,11 +211,15 @@ func _run() -> void:
     var mode := FileAccess.get_file_as_string(MODE_PATH).strip_edges()
     match mode:
         "install":
-            await _verify_install()
+            await _verify_install(RUNTIME_SCENE_PATH)
+        "install-legacy":
+            await _verify_install(LEGACY_RUNTIME_SCENE_PATH)
         "health":
             await _verify_health()
         "conflict":
             await _verify_conflict_protection()
+        "duplicate":
+            await _verify_duplicate_protection()
         "uninstall":
             await _verify_uninstall()
         _:
@@ -245,7 +256,7 @@ func _open_runtime_page() -> Window:
     return window
 
 
-func _verify_install() -> void:
+func _verify_install(expected_path: String) -> void:
     if ProjectSettings.has_setting(AUTOLOAD_SETTING):
         _fail("安装前已存在 GoDoRuntime Autoload。")
         return
@@ -259,12 +270,12 @@ func _verify_install() -> void:
     install_button.pressed.emit()
     await process_frame
     await process_frame
-    if _autoload_path() != RUNTIME_SCENE_PATH:
+    if _autoload_path() != expected_path:
         _fail("安装后 GoDoRuntime Autoload 路径不正确：%s" % _autoload_path())
         return
     install_button.pressed.emit()
     await process_frame
-    if _autoload_path() != RUNTIME_SCENE_PATH or _runtime_registration_count() != 1:
+    if _autoload_path() != expected_path or _runtime_registration_count() != 1:
         _fail("重复安装没有保持唯一且幂等。")
         return
     _pass("[CorePackageLifecycle] INSTALL PASS")
@@ -277,13 +288,13 @@ func _verify_health() -> void:
     var install_button := window.find_child("GoDoRuntimeInstallButton", true, false) as Button
     var uninstall_button := window.find_child("GoDoRuntimeUninstallButton", true, false) as Button
     if (
-        _autoload_path() != RUNTIME_SCENE_PATH
+        _autoload_path() != LEGACY_RUNTIME_SCENE_PATH
         or install_button == null
         or not install_button.disabled
         or uninstall_button == null
         or uninstall_button.disabled
         or not _report_text(window).contains("Autoload：GoDoRuntime")
-        or not _report_text(window).contains(RUNTIME_SCENE_PATH)
+        or not _report_text(window).contains(LEGACY_RUNTIME_SCENE_PATH)
     ):
         _fail("完整替换后插件未识别已有 Runtime：%s" % _report_text(window))
         return
@@ -305,6 +316,25 @@ func _verify_conflict_protection() -> void:
         _fail("插件错误移除了不属于框架的同名 Autoload。")
         return
     _pass("[CorePackageLifecycle] CONFLICT PASS")
+
+
+func _verify_duplicate_protection() -> void:
+    var window := await _open_runtime_page()
+    if window == null:
+        return
+    var install_button := window.find_child("GoDoRuntimeInstallButton", true, false) as Button
+    var uninstall_button := window.find_child("GoDoRuntimeUninstallButton", true, false) as Button
+    if install_button == null or not install_button.disabled or uninstall_button == null or not uninstall_button.disabled:
+        _fail("新旧 Runtime 路径重复注册时仍可安装或卸载：%s" % _report_text(window))
+        return
+    install_button.pressed.emit()
+    uninstall_button.pressed.emit()
+    await process_frame
+    await process_frame
+    if _autoload_path() != LEGACY_RUNTIME_SCENE_PATH or _runtime_registration_count() != 2:
+        _fail("跨路径冲突检查修改了原有注册。")
+        return
+    _pass("[CorePackageLifecycle] DUPLICATE PASS")
 
 
 func _verify_uninstall() -> void:
@@ -348,7 +378,7 @@ func _runtime_registration_count() -> int:
         if not setting_name.begins_with("autoload/"):
             continue
         var path := str(ProjectSettings.get_setting(setting_name)).trim_prefix("*")
-        if path == RUNTIME_SCENE_PATH:
+        if path == RUNTIME_SCENE_PATH or path == LEGACY_RUNTIME_SCENE_PATH:
             count += 1
     return count
 
@@ -700,7 +730,7 @@ def verify_lifecycle(project_root: Path, godot_path: Path, timeout: int) -> None
 
     build_project(project_root)
     run_editor_import(project_root, godot_path, timeout)
-    run_probe(project_root, godot_path, "install", timeout)
+    run_probe(project_root, godot_path, "install-legacy", timeout)
     (project_root / "upgrade-mode.txt").write_text("write", encoding="utf-8")
     run_scene(
         project_root,
@@ -728,7 +758,24 @@ def verify_lifecycle(project_root: Path, godot_path: Path, timeout: int) -> None
 
     write_project_state(project_root, CONFLICT_SCENE_PATH)
     run_probe(project_root, godot_path, "conflict", timeout)
-    write_project_state(project_root, RUNTIME_SCENE_PATH)
+    config_path = project_root / "project.godot"
+    duplicate_config = render_project_config(LEGACY_RUNTIME_SCENE_PATH).replace(
+        '[autoload]\n', f'[autoload]\n\nDuplicateRuntime="*{RUNTIME_SCENE_PATH}"\n', 1
+    )
+    config_path.write_text(duplicate_config, encoding="utf-8")
+    run_probe(project_root, godot_path, "duplicate", timeout)
+    write_project_state(project_root, LEGACY_RUNTIME_SCENE_PATH)
+    run_probe(project_root, godot_path, "uninstall", timeout)
+    write_project_state(project_root, None)
+    run_probe(project_root, godot_path, "install", timeout)
+    (project_root / "upgrade-mode.txt").write_text("read-and-clean", encoding="utf-8")
+    run_scene(
+        project_root,
+        godot_path,
+        "res://CoreSmoke.tscn",
+        "[CorePackageLifecycle] HISTORICAL DATA READ PASS",
+        timeout,
+    )
     run_probe(project_root, godot_path, "uninstall", timeout)
 
     project_config = (project_root / "project.godot").read_text(encoding="utf-8")

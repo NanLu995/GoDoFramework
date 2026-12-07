@@ -90,6 +90,8 @@ LogHub 的 Warning、Error 与 Fatal 只是便捷入口，产生的仍是同一�
 
 ## 自动回归验证
 
+GoDoRuntime 将 LogHub 输出接入 Godot 控制台。独立的 .NET 探针使用标准输出。
+
 `Verification/Automated/LogHubRegression.tscn` 验证 Debug、Info 的统一格式、模块绑定、Warning/Error/Fatal 委托、空参数拒绝、主线程控制台输出路径、连续重复聚合、环形历史、文件异常链、文件轮转、运行中刷新、退出刷新、状态快照、队列满和目录不可写降级。
 
 ```powershell

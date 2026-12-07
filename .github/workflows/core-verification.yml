@@ -9,9 +9,15 @@ on:
       - "Tools/update_godot_version.py"
       - "addons/godo_framework/**"
       - "Verification/Automated/**"
+      - "Verification/.CoreProbe/**"
       - "Verification/Package/**"
       - "GoDoFramework.csproj"
       - "GoDoFramework.sln"
+      - "project.godot"
+      - "Demo3D/**"
+      - "Localization/**"
+      - "default_bus_layout.tres"
+      - "PublicDocs/coverage.json"
       - "DataTables/**"
       - "Verification/ApiCompatibility/**"
       - "Verification/release_gate.py"
@@ -25,9 +31,15 @@ on:
       - "Tools/update_godot_version.py"
       - "addons/godo_framework/**"
       - "Verification/Automated/**"
+      - "Verification/.CoreProbe/**"
       - "Verification/Package/**"
       - "GoDoFramework.csproj"
       - "GoDoFramework.sln"
+      - "project.godot"
+      - "Demo3D/**"
+      - "Localization/**"
+      - "default_bus_layout.tres"
+      - "PublicDocs/coverage.json"
       - "DataTables/**"
       - "Verification/ApiCompatibility/**"
       - "Verification/release_gate.py"
@@ -44,8 +56,47 @@ concurrency:
 
 jobs:
   verify:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: verify
+            suite: core
+            configuration: CoreVerification
+            guide: "false"
+            phantom: "false"
+            friflo: "false"
+          - name: verify (GUIDE)
+            suite: guide
+            configuration: Debug
+            guide: "true"
+            phantom: "false"
+            friflo: "false"
+          - name: verify (Phantom Camera)
+            suite: phantom
+            configuration: Debug
+            guide: "false"
+            phantom: "true"
+            friflo: "false"
+          - name: verify (Friflo ECS)
+            suite: friflo
+            configuration: Debug
+            guide: "false"
+            phantom: "false"
+            friflo: "true"
+          - name: verify (all integrations)
+            suite: all
+            configuration: Debug
+            guide: "true"
+            phantom: "true"
+            friflo: "true"
+    env:
+      GoDoIncludeGuideInput: ${{ matrix.guide }}
+      GoDoIncludePhantomCamera: ${{ matrix.phantom }}
+      GoDoIncludeFrifloEcs: ${{ matrix.friflo }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -61,11 +112,16 @@ jobs:
           python-version: "3.13"
 
       - name: Verify release gate tooling
-        run: >-
-          python Verification/release_gate.py
-          --stage release-tests
-          --stage api-compatibility-tests
-          --stage datatable-generated
+        if: matrix.suite == 'core'
+        run: |
+          python Verification/release_gate.py --stage release-tests --stage api-compatibility-tests --stage datatable-generated
+          python Verification/Automated/test_run_all.py
+
+      - name: Run Core probe
+        if: matrix.suite == 'core'
+        run: |
+          dotnet run --project Verification/.CoreProbe/CoreProbe.csproj -c Debug
+          dotnet run --project Verification/.CoreProbe/CoreProbe.csproj -c Release
 
       - name: Resolve Godot version
         shell: bash
@@ -85,19 +141,104 @@ jobs:
           chmod +x "$GODOT_BIN"
 
       - name: Verify Godot version metadata
+        if: matrix.suite == 'core'
         run: python Tools/update_godot_version.py --check
 
-      - name: Build core configuration
+      - name: Install GUIDE and GUIDE-CSharp
+        if: matrix.guide == 'true'
+        shell: bash
+        run: |
+          # GUIDE-CSharp v0.5.7 bundles GUIDE 0.14.0.
+          commit=8a62ec422e4537d9b4a32d7abc3f19e0004c2fcf
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/guide.zip" \
+            "https://codeload.github.com/Phlegmlee/G.U.I.D.E-CSharp/zip/$commit"
+          unzip -q "$RUNNER_TEMP/guide.zip" -d "$RUNNER_TEMP/guide"
+          cp -R "$RUNNER_TEMP/guide/G.U.I.D.E-CSharp-$commit/addons/guideCS" addons/
+          test -f addons/guideCS/WRAPPER_LICENSE.md
+          test -f addons/guideCS/GUIDECS_LICENSE.md
+          test -f addons/guideCS/guide/GUIDE_LICENSE.md
+          grep -Fx 'version="0.5.7--0.14.0"' addons/guideCS/plugin.cfg
+          grep -Fx 'version="0.14.0"' addons/guideCS/guide/plugin.cfg
+
+      - name: Install Phantom Camera
+        if: matrix.phantom == 'true'
+        shell: bash
+        run: |
+          # Phantom Camera v0.11.0.4.
+          commit=d20277eb0f9f7f0068e7aed7d7fe777ab72a0f07
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/phantom.zip" \
+            "https://codeload.github.com/ramokz/phantom-camera/zip/$commit"
+          unzip -q "$RUNNER_TEMP/phantom.zip" -d "$RUNNER_TEMP/phantom"
+          cp -R "$RUNNER_TEMP/phantom/phantom-camera-$commit/addons/phantom_camera" addons/
+          test -f addons/phantom_camera/LICENSE
+          grep -Fx 'version="0.11.0.4"' addons/phantom_camera/plugin.cfg
+
+      - name: Configure the integration test checkout
+        if: matrix.suite != 'core'
+        shell: bash
+        run: |
+          # Keep the workbench configuration usable with only this job's integrations.
+          if [ "$GoDoIncludeGuideInput" = false ]; then
+            sed -i -e '/^GUIDE=/d' -e '/^GuideCs=/d' \
+              -e '/^enabled=/s|, "res://addons/guideCS/guide/plugin.cfg"||' \
+              -e '/^enabled=/s|, "res://addons/guideCS/plugin.cfg"||' project.godot
+            touch Verification/Automated/Fixtures/GuideInput/.gdignore
+            touch Demo3D/Boot/.gdignore Demo3D/Input/.gdignore
+          fi
+          if [ "$GoDoIncludePhantomCamera" = false ]; then
+            sed -i -e '/^PhantomCameraManager=/d' \
+              -e '/^enabled=/s|, "res://addons/phantom_camera/plugin.cfg"||' project.godot
+          else
+            sed -i '/^updater\/updater_mode=/d' project.godot
+            if grep -Fxq '[phantom_camera]' project.godot; then
+              sed -i '/^\[phantom_camera\]$/a updater/updater_mode=0' project.godot
+            else
+              printf '\n[phantom_camera]\n\nupdater/updater_mode=0\n' >> project.godot
+            fi
+          fi
+          if [ "$GoDoIncludeGuideInput" = false ] || [ "$GoDoIncludePhantomCamera" = false ] || [ "$GoDoIncludeFrifloEcs" = false ]; then
+            sed -i '/^run\/main_scene=/d' project.godot
+          fi
+          if [ "$GoDoIncludePhantomCamera" = false ] || [ "$GoDoIncludeFrifloEcs" = false ]; then
+            touch Demo3D/Gameplay/.gdignore
+          fi
+
+      - name: Build the configured project
+        env:
+          BUILD_CONFIGURATION: ${{ matrix.configuration }}
         run: >-
           dotnet build GoDoFramework.csproj
-          -c CoreVerification
+          -c "$BUILD_CONFIGURATION"
           --nologo
-          -p:GoDoIncludeGuideInput=false
-          -p:GoDoIncludePhantomCamera=false
+          -p:GoDoIncludeGuideInput="$GoDoIncludeGuideInput"
+          -p:GoDoIncludePhantomCamera="$GoDoIncludePhantomCamera"
+          -p:GoDoIncludeFrifloEcs="$GoDoIncludeFrifloEcs"
 
       - name: Verify clean core package
+        if: matrix.suite == 'core'
         run: >-
           python Verification/Automated/run_all.py
           --suite core
           --godot "$GODOT_BIN"
           --timeout 60
+
+      - name: Import Godot assets
+        if: matrix.suite != 'core'
+        run: '"$GODOT_BIN" --headless --path . --import'
+
+      - name: Verify an individual integration
+        if: matrix.suite != 'core' && matrix.suite != 'all'
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: >-
+          python Verification/Automated/run_all.py --suite "$SUITE"
+          --runtime-only --skip-build --godot "$GODOT_BIN" --timeout 60
+
+      - name: Verify all integrations and Demo3D
+        if: matrix.suite == 'all'
+        shell: bash
+        run: |
+          python Verification/Automated/run_all.py --suite guide --skip-build --godot "$GODOT_BIN" --timeout 60
+          for suite in phantom friflo demo; do
+            python Verification/Automated/run_all.py --suite "$suite" --runtime-only --skip-build --godot "$GODOT_BIN" --timeout 60
+          done

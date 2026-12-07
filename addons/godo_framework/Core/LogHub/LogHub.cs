@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using Godot;
 
 #nullable enable
 
@@ -290,7 +289,8 @@ public static class LogHub
 
         _consoleOutputCount++;
         string formatted = FormatForConsole(level, message, module, context);
-        GD.Print(repeatCount == 1 ? formatted : $"{formatted} ×{repeatCount}");
+        DiagnosticOutput.Write(DiagnosticOutputKind.Information,
+            repeatCount == 1 ? formatted : $"{formatted} ×{repeatCount}");
     }
 
     private static void AdvanceConsoleOutputWindow()
@@ -309,7 +309,7 @@ public static class LogHub
         if (_suppressedConsoleOutputCount == 0)
             return;
 
-        GD.Print(
+        DiagnosticOutput.Write(DiagnosticOutputKind.Information,
             $"[LogHub] [INFO] 已抑制 {_suppressedConsoleOutputCount} 条控制台输出，" +
             "完整记录仍保留在 Debugger 内存历史中");
         _suppressedConsoleOutputCount = 0;

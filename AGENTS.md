@@ -18,7 +18,7 @@
 
 ## 框架入口
 
-- `addons/godo_framework/Core/GoDoRuntime.tscn` 是唯一 Autoload 入口；`GoDoRuntime.cs` 只负责框架初始化、服务注册与退出清理，不承载游戏流程。
+- 新项目的唯一框架 Autoload 名为 `GoDoRuntime`，路径为 `addons/godo_framework/Bootstrap/GoDoRuntime.tscn`。旧 `Core/GoDoRuntime.tscn` 继续服务已安装项目，同一项目只注册一个入口。`GoDoRuntime.cs` 负责框架初始化、服务注册与退出清理。
 - 业务场景和测试场景不得重复初始化框架；`TestScene.tscn` 仅用于验证。
 - 新增长期服务前，先在 `Docs/00_项目/路线图.md` 确认优先级，并在 `Docs/01_架构/架构基线.md` 或独立设计文档中确认依赖和顺序，再接入 GoDoRuntime。
 - 不自动修改其他项目的 Autoload；未来由 EditorPlugin 提供显式安装能力。

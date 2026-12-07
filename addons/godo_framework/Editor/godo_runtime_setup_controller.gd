@@ -5,8 +5,9 @@ signal state_changed(message: String, level: int)
 
 const AUTOLOAD_NAME := "GoDoRuntime"
 const AUTOLOAD_SETTING := "autoload/GoDoRuntime"
-const RUNTIME_SCENE_PATH := "res://addons/godo_framework/Core/GoDoRuntime.tscn"
-const RUNTIME_SCRIPT_PATH := "res://addons/godo_framework/Core/GoDoRuntime.cs"
+const RUNTIME_SCENE_PATH := "res://addons/godo_framework/Bootstrap/GoDoRuntime.tscn"
+const LEGACY_RUNTIME_SCENE_PATH := "res://addons/godo_framework/Core/GoDoRuntime.tscn"
+const RUNTIME_SCRIPT_PATH := "res://addons/godo_framework/Bootstrap/GoDoRuntime.cs"
 const FRAMEWORK_PATH := "res://addons/godo_framework"
 const PLUGIN_CONFIG_PATH := "res://addons/godo_framework/plugin.cfg"
 const NORMAL_COLOR := Color("#8BD49C")
@@ -84,6 +85,10 @@ func can_install(report: Dictionary) -> bool:
 	return _can_install(report)
 
 
+func can_uninstall(report: Dictionary) -> bool:
+	return report.project_config_readable and report.autoload_healthy and not report.has_duplicate
+
+
 func _ensure_content() -> bool:
 	return is_instance_valid(_report_label) and is_instance_valid(_message_label)
 
@@ -126,6 +131,12 @@ func request_uninstall() -> void:
 		_show_message(message, HealthLevel.ERROR)
 		state_changed.emit(message, HealthLevel.ERROR)
 		return
+	if report.has_duplicate:
+		_refresh_report()
+		var message := "框架被重复注册，移除重复入口后才能安全卸载。"
+		_show_message(message, HealthLevel.ERROR)
+		state_changed.emit(message, HealthLevel.ERROR)
+		return
 	if not report.project_config_readable:
 		var message := "无法读取 project.godot，插件不会执行卸载。"
 		_show_message(message, HealthLevel.ERROR)
@@ -140,7 +151,7 @@ func _show_uninstall_dialog() -> void:
 
 func _on_uninstall_confirmed() -> void:
 	var report := _check_health()
-	if not report.project_config_readable or not report.autoload_healthy:
+	if not can_uninstall(report):
 		var message := "项目配置或 Autoload 状态已变化，已取消卸载。"
 		_show_message(message, HealthLevel.ERROR)
 		_refresh_report()
@@ -162,7 +173,7 @@ func _refresh_report() -> Dictionary:
 	var report := _check_health()
 	_render_report(report)
 	_install_button.disabled = not _can_install(report)
-	_uninstall_button.disabled = not report.autoload_healthy or not report.project_config_readable
+	_uninstall_button.disabled = not can_uninstall(report)
 	return report
 
 
@@ -337,7 +348,7 @@ func _check_autoload(report: Dictionary) -> void:
 		var actual_path := _normalize_autoload_path(
 			str(ProjectSettings.get_setting(AUTOLOAD_SETTING))
 		)
-		report.autoload_healthy = actual_path == RUNTIME_SCENE_PATH
+		report.autoload_healthy = _is_runtime_scene_path(actual_path)
 		report.has_name_conflict = not report.autoload_healthy
 
 	var project_config := ConfigFile.new()
@@ -351,10 +362,10 @@ func _check_autoload(report: Dictionary) -> void:
 				if autoload_name == AUTOLOAD_NAME:
 					continue
 				var path := _normalize_autoload_path(str(project_config.get_value("autoload", autoload_name)))
-				if path != RUNTIME_SCENE_PATH:
+				if not _is_runtime_scene_path(path):
 					continue
 				report.has_duplicate = true
-				_add_item(report, HealthLevel.ERROR, "框架唯一性", "%s 也指向 %s" % [autoload_name, RUNTIME_SCENE_PATH])
+				_add_item(report, HealthLevel.ERROR, "框架唯一性", "%s 也指向 %s" % [autoload_name, path])
 
 		if not report.has_duplicate:
 			if report.autoload_healthy:
@@ -376,7 +387,7 @@ func _add_autoload_status(report: Dictionary) -> void:
 		report,
 		HealthLevel.NORMAL if report.autoload_healthy else HealthLevel.ERROR,
 		"Autoload",
-		"%s → %s" % [AUTOLOAD_NAME, RUNTIME_SCENE_PATH] if report.autoload_healthy
+		"%s → %s" % [AUTOLOAD_NAME, actual_path] if report.autoload_healthy
 		else "名称 %s 已指向其他路径：%s" % [AUTOLOAD_NAME, actual_path]
 	)
 
@@ -399,7 +410,15 @@ func _can_install(report: Dictionary) -> bool:
 
 
 func _normalize_autoload_path(path: String) -> String:
-	return path.trim_prefix("*")
+	var locator := path.trim_prefix("*")
+	if not locator.begins_with("uid://"):
+		return locator
+	var uid := ResourceUID.text_to_id(locator)
+	return ResourceUID.get_id_path(uid) if ResourceUID.has_id(uid) else locator
+
+
+func _is_runtime_scene_path(path: String) -> bool:
+	return path == RUNTIME_SCENE_PATH or path == LEGACY_RUNTIME_SCENE_PATH
 
 
 func _render_report(report: Dictionary) -> void:

@@ -5,6 +5,15 @@ using System.Collections.Generic;
 
 namespace GoDo;
 
+internal interface IInputRouterHost
+{
+    ulong ContextRevision { get; }
+
+    IReadOnlyList<InputActionDescriptor> ActionDescriptors { get; }
+
+    bool TryResolveActionIndex(InputActionId action, out int index);
+}
+
 /// <summary>从最新 Scope 向下稳定派发并消费离散输入 Action。</summary>
 public sealed class InputActionRouter : IInputActionRouter
 {
@@ -14,7 +23,7 @@ public sealed class InputActionRouter : IInputActionRouter
         InputActionTransitions.Completed |
         InputActionTransitions.Cancelled;
 
-    private readonly InputService _input;
+    private readonly IInputRouterHost _input;
     private readonly List<ScopeEntry> _scopes = new();
     private readonly Dictionary<ulong, ScopeEntry> _scopesByToken = new();
     private readonly Dictionary<ulong, BindingEntry> _bindingsByToken = new();
@@ -34,7 +43,7 @@ public sealed class InputActionRouter : IInputActionRouter
     internal ulong RouteRevision => _routeRevision;
     internal ulong LastDispatchSequence => _lastDispatchSequence;
 
-    internal InputActionRouter(InputService input)
+    internal InputActionRouter(IInputRouterHost input)
     {
         _input = input ?? throw new ArgumentNullException(nameof(input));
         _observedContextRevision = input.ContextRevision;

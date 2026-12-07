@@ -97,11 +97,11 @@ class ReleasePackageTests(unittest.TestCase):
                 self.assertFalse(any("/Integrations/" in name for name in core_names))
                 self.assertTrue(
                     {
-                        "addons/godo_framework/Runtime/StateMachine/IState.cs",
-                        "addons/godo_framework/Runtime/StateMachine/IUpdatableState.cs",
-                        "addons/godo_framework/Runtime/StateMachine/StateChangeResult.cs",
-                        "addons/godo_framework/Runtime/StateMachine/StateMachine.cs",
-                        "addons/godo_framework/Runtime/StateMachine/StateMachineTransitionLimitException.cs",
+                        "addons/godo_framework/Core/StateMachine/IState.cs",
+                        "addons/godo_framework/Core/StateMachine/IUpdatableState.cs",
+                        "addons/godo_framework/Core/StateMachine/StateChangeResult.cs",
+                        "addons/godo_framework/Core/StateMachine/StateMachine.cs",
+                        "addons/godo_framework/Core/StateMachine/StateMachineTransitionLimitException.cs",
                     }.issubset(core_names)
                 )
 

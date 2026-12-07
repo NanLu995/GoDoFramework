@@ -32,8 +32,10 @@ func _run() -> void:
 		return
 	if not _verify_commented_rules_are_missing():
 		return
+	if not _verify_props_import():
+		return
 	_cleanup()
-	print("[GoDoCsprojManagerRegression] PASS (%d/9)" % _passed)
+	print("[GoDoCsprojManagerRegression] PASS (%d/10)" % _passed)
 	quit(0)
 
 
@@ -120,6 +122,26 @@ func _verify_commented_rules_are_missing() -> bool:
 	return true
 
 
+func _verify_props_import() -> bool:
+	_reset()
+	const IMPORT := '<Import Project="addons/godo_framework/GoDo.props" />'
+	var original := '<Project Sdk="Godot.NET.Sdk/4.7.2"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>'
+	DirAccess.make_dir_recursive_absolute(ROOT.path_join("addons/godo_framework"))
+	_write("addons/godo_framework/GoDo.props", "<Project />")
+	_write("Game.csproj", original)
+	var manager = MANAGER_SCRIPT.new()
+	var preview: Dictionary = manager.inspect(ROOT, ALL)
+	if preview.additions.size() != 1 or preview.additions[0].strip_edges() != IMPORT:
+		return _fail("存在分发规则时应精确预览一个 Import。")
+	if not manager.repair(ROOT, ALL).success or _read("Game.csproj.godo-backup") != original:
+		return _fail("导入规则写入或备份失败。")
+	if not manager.inspect(ROOT, ALL).healthy or manager.repair(ROOT, ALL).success:
+		return _fail("导入规则没有保持幂等。")
+	var duplicate := _read("Game.csproj").replace("</Project>", IMPORT + "</Project>")
+	_write("Game.csproj", duplicate)
+	return _expect_read_only("conflict", "重复 GoDo.props 导入")
+
+
 func _expect_read_only(code: String, label: String) -> bool:
 	var original := _read("Game.csproj")
 	var state := MANAGER_SCRIPT.new().inspect(ROOT, ALL)
@@ -149,6 +171,11 @@ func _read(file_name: String) -> String:
 func _cleanup() -> void:
 	if not DirAccess.dir_exists_absolute(ROOT):
 		return
+	var props_directory := ROOT.path_join("addons/godo_framework")
+	if DirAccess.dir_exists_absolute(props_directory):
+		DirAccess.remove_absolute(props_directory.path_join("GoDo.props"))
+		DirAccess.remove_absolute(props_directory)
+		DirAccess.remove_absolute(ROOT.path_join("addons"))
 	for file_name in DirAccess.get_files_at(ROOT):
 		DirAccess.remove_absolute(ROOT.path_join(file_name))
 	DirAccess.remove_absolute(ROOT)

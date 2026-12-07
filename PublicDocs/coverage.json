@@ -11,7 +11,7 @@
         "guides/resources-and-scenes/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:e82ea1d9f551408657adc5ecc672dc9425297fa879bda84b8ad8008fc4c02b06"
+      "reviewed_contract_hash": "sha256:71de7125242e317933098e4eb59d61d30ddc087a825e8e7f28d28894c48f75e5"
     },
     "error-hub": {
       "contract": "addons/godo_framework/Core/ErrorHub/USAGE.md",
@@ -21,7 +21,7 @@
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:1ee247b917394d5a90660d9dd03f7fca6b5e1c8156608b411655954303861759"
+      "reviewed_contract_hash": "sha256:b98892200aa9c95dd776267e07b0f0e64c8e0cd3e5cb7164fa39ca944bc78902"
     },
     "event-channel": {
       "contract": "addons/godo_framework/Core/EventChannel/USAGE.md",
@@ -34,7 +34,7 @@
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:5de834c6ce97df955920154d599e20126775374aa608570abf64d3240aa64a70"
+      "reviewed_contract_hash": "sha256:c7d15d748ae40e7c2383f65571f25d4bcfa924d280bc3832fc7062186d7b81db"
     },
     "log-hub": {
       "contract": "addons/godo_framework/Core/LogHub/USAGE.md",
@@ -44,7 +44,7 @@
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:a64a6b8655bd4a81ce50dd93f9be8851e3d3186d1aace20deac4720caac4198c"
+      "reviewed_contract_hash": "sha256:2e546db0098dd93f9ec11ac02f8b3a6dec1d1847ffd687067a17acd8ebb9d22d"
     },
     "services": {
       "contract": "addons/godo_framework/Core/Services/USAGE.md",
@@ -64,7 +64,7 @@
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:bab099071f237e172bf232157e18c16d708b8a430ab464339fc49c3385049a81"
+      "reviewed_contract_hash": "sha256:f513f4cd36f2918280d6d6a28ffc6dfd31318b0181f0c0cb8222cdbe63c36357"
     },
     "guide-input": {
       "contract": "addons/godo_framework/Integrations/GuideInput/USAGE.md",
@@ -109,7 +109,7 @@
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:d8b865a8ab270692626de4627f504cd8e50b93c7eb95644451692d66326c331c"
+      "reviewed_contract_hash": "sha256:abb28b791fcd0fe7aaedc34635f70fbe4e18d5d1e1caf2c4286bc194a84669cc"
     },
     "camera": {
       "contract": "addons/godo_framework/Runtime/Camera/USAGE.md",
@@ -141,7 +141,7 @@
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:8c9737e0bb2291100e9e447a19ac3707c076362a65e1ca6706ce6c165ed122f1"
+      "reviewed_contract_hash": "sha256:a12fbfca4c395296efdb7666b5d95fec338e7314b80f19621dbfbffe57a27452"
     },
     "localization": {
       "contract": "addons/godo_framework/Runtime/Localization/USAGE.md",
@@ -201,7 +201,7 @@
         "guides/resources-and-scenes/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:07689f31c31dc5d24386cf54e46e2288e653c5fd77fb0870d7ecbf078d4e0361"
+      "reviewed_contract_hash": "sha256:30d8d23a8876279bbc3c37f97f94a3e1fb0d45fe8c173178466249ed4188502d"
     },
     "save": {
       "contract": "addons/godo_framework/Runtime/Save/USAGE.md",
@@ -212,7 +212,7 @@
         "guides/save-settings-localization/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:8c1e120474e58097d55ec8cb93ce1e1f2f8464ff8224d0265fc89c95919326cc"
+      "reviewed_contract_hash": "sha256:e67e1776591f073a8f6e03a8b73fc55cd90be92c99673185d3b08db9c805a05b"
     },
     "scene": {
       "contract": "addons/godo_framework/Runtime/Scene/USAGE.md",
@@ -235,7 +235,7 @@
         "guides/scheduler/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:0076f4ec112bd3b6d2c9c389775ffd429ebd6dd6d5abae4c9079d41f76180e9c"
+      "reviewed_contract_hash": "sha256:1fdaa54165c7d424c77f02d291a21fca8917313bcc225f512ac7a52445301dd2"
     },
     "settings": {
       "contract": "addons/godo_framework/Runtime/Settings/USAGE.md",
@@ -248,7 +248,7 @@
         "guides/save-settings-localization/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:7a8a4082771b1b9135346e84f87e8bb3ed9ac4fc499b3fe4305de18db3a33973"
+      "reviewed_contract_hash": "sha256:160a72c0dcc3872e94a961ae2c3825bceab7a09fef39d548abedbef038bb6fc7"
     },
     "ui": {
       "contract": "addons/godo_framework/Runtime/UI/USAGE.md",

@@ -84,7 +84,7 @@ Input、Scheduler、Audio 未注册时分别显示明确的“未注册”降级
 - Overlay 跟随 GoDoRuntime 常驻，不受主内容场景切换影响。
 - `_EnterTree()` 订阅 `ErrorHub.OnError`，`_ExitTree()` 对称解绑。
 - Services、EventChannel、InputService、SchedulerService、SceneService、DataTableService、UiService、ProcedureService 与 ResourceHub 只暴露 `internal + DEBUG` 的快照入口；Audio 页面直接读取 `IAudioService` 的播放状态与突发准入统计，不维护第二套快照。
-- Debugger 内部按路径注册只读页面；当前不开放第三方 public 注册 API。
+- 内置页面与可选集成通过同一内部面板接口按路径注册。页面组件缓存控件、刷新内容并清理自己的信号订阅。Overlay 管理窗口布局、导航和单页失败提示。
 - EventChannel 的来源元数据仅在 Debug 注册监听时生成，保存有界回调/Owner 文本、Node 实例 ID、路径、优先级和单调时间戳，不捕获调用栈，也不额外持有目标对象；`Off`、`Once` 派发、Node 退出树和 `EventScope.Dispose()` 后立即移除。Events 页只为选中类型生成最多 64 条来源快照，不保留触发或解绑历史。
 - NodePool 在 Debug 构建以弱引用登记仍存活实例，并为活动节点保存有界身份文本与单调时间戳；`运行时 / Pool` 页面按需显示汇总和最多 64 条活动租借。Pool 本身已经持有活动节点，诊断不增加额外生命周期；`Release()` 后明细立即移除，`Dispose()` 后立即注销，Release 不包含该机制。
 - `EcsWorldHost` 在 Debug 构建以弱引用登记仍在场景树中的宿主；退出或 `Shutdown()` 时注销。该注册表和 ECS 页面都位于可选 Friflo 集成内，核心以 `GoDoIncludeFrifloEcs=false` 编译时不引用 Friflo 类型。

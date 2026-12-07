@@ -1,0 +1,12 @@
+<Project>
+  <Import Project="Integrations/GuideInput/GuideInput.props"
+          Condition="Exists('$(MSBuildThisFileDirectory)Integrations/GuideInput/GuideInput.props')" />
+  <Import Project="Integrations/PhantomCamera/PhantomCamera.props"
+          Condition="Exists('$(MSBuildThisFileDirectory)Integrations/PhantomCamera/PhantomCamera.props')" />
+  <Import Project="Integrations/FrifloEcs/FrifloEcs.props"
+          Condition="Exists('$(MSBuildThisFileDirectory)Integrations/FrifloEcs/FrifloEcs.props')" />
+
+  <ItemGroup Condition="'$(Configuration)' == 'Release' or '$(Configuration)' == 'ExportRelease'">
+    <Compile Remove="addons/godo_framework/Debugger/DebuggerOverlay.cs" />
+  </ItemGroup>
+</Project>

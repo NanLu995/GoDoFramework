@@ -108,6 +108,8 @@ Debug 构建的 Debugger `框架 / Events` 页面可在选中事件后显示最�
 
 ## 自动回归验证
 
+CoreProbe 可独立验证纯 .NET 的优先级和解除监听。`Bind(Node, …)` 的退树自动解绑继续由 Godot 场景回归验证。
+
 `Verification/Automated/EventChannelRegression.tscn` 覆盖优先级与稳定顺序、重复监听去重、Once 重入、派发期间增删、嵌套派发的延迟提交、监听者异常隔离、EventScope 释放后拒绝注册、树外 Bind 拒绝注册、重复 Bind、Node 生命周期解绑，以及 Debug 监听来源分类、Owner 信息、移除时机和 64 条上限。
 
 先完成 C# 编译，再设置 `GODOT_PATH` 指向项目声明版本的 Godot Mono Console：

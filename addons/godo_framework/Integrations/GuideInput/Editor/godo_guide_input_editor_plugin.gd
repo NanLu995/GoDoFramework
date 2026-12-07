@@ -8,7 +8,8 @@ const GUIDE_CS_AUTOLOAD_NAME := "GuideCs"
 const GODO_AUTOLOAD_NAME := "GoDoRuntime"
 const GUIDE_AUTOLOAD_PATH := "res://addons/guideCS/guide/guide.gd"
 const GUIDE_CS_AUTOLOAD_PATH := "res://addons/guideCS/Guide.cs"
-const GODO_AUTOLOAD_PATH := "res://addons/godo_framework/Core/GoDoRuntime.tscn"
+const GODO_AUTOLOAD_PATH := "res://addons/godo_framework/Bootstrap/GoDoRuntime.tscn"
+const LEGACY_GODO_AUTOLOAD_PATH := "res://addons/godo_framework/Core/GoDoRuntime.tscn"
 const REQUIRED_GLOBAL_CLASS := "GUIDEActionMapping"
 const GUIDE_PLUGIN_CONFIG := "res://addons/guideCS/guide/plugin.cfg"
 const GUIDE_CS_PLUGIN_CONFIG := "res://addons/guideCS/plugin.cfg"
@@ -124,10 +125,11 @@ func _inspect_state() -> Dictionary:
 	var guide_path := _autoload_path(GUIDE_AUTOLOAD_NAME)
 	var guide_cs_path := _autoload_path(GUIDE_CS_AUTOLOAD_NAME)
 	var godo_path := _autoload_path(GODO_AUTOLOAD_NAME)
+	var runtime_present := godo_path == GODO_AUTOLOAD_PATH or godo_path == LEGACY_GODO_AUTOLOAD_PATH
 	var has_conflict := (
 		(not guide_path.is_empty() and guide_path != GUIDE_AUTOLOAD_PATH)
 		or (not guide_cs_path.is_empty() and guide_cs_path != GUIDE_CS_AUTOLOAD_PATH)
-		or (not godo_path.is_empty() and godo_path != GODO_AUTOLOAD_PATH)
+		or (not godo_path.is_empty() and not runtime_present)
 	)
 	var class_ready := _has_global_class(REQUIRED_GLOBAL_CLASS)
 	var guide_version := _read_plugin_version(GUIDE_PLUGIN_CONFIG)
@@ -139,7 +141,6 @@ func _inspect_state() -> Dictionary:
 	var guide_plugin_enabled: bool = editor_interface.is_plugin_enabled(GUIDE_PLUGIN)
 	var guide_cs_plugin_enabled: bool = editor_interface.is_plugin_enabled(GUIDE_CS_PLUGIN)
 	var order_ready := _is_autoload_order_ready()
-	var runtime_present := godo_path == GODO_AUTOLOAD_PATH
 	var needs_repair: bool = (
 		not version_supported
 		or not guide_plugin_enabled
@@ -289,20 +290,20 @@ func _perform_repair() -> void:
 		or state["guide_cs_path"] != GUIDE_CS_AUTOLOAD_PATH
 		or not state["order_ready"]
 	):
-		_rewrite_autoload_order(state["runtime_present"])
+		_rewrite_autoload_order(state["godo_path"] if state["runtime_present"] else "")
 	_refresh("安装与顺序修复完成；首次安装后建议重启编辑器。", "#8bd49c")
 
 
-func _rewrite_autoload_order(runtime_present: bool) -> void:
+func _rewrite_autoload_order(runtime_path: String) -> void:
 	_remove_autoload_if_present(GUIDE_AUTOLOAD_NAME)
 	_remove_autoload_if_present(GUIDE_CS_AUTOLOAD_NAME)
-	if runtime_present:
+	if not runtime_path.is_empty():
 		_remove_autoload_if_present(GODO_AUTOLOAD_NAME)
 
 	_context.add_autoload_singleton(GUIDE_AUTOLOAD_NAME, GUIDE_AUTOLOAD_PATH)
 	_context.add_autoload_singleton(GUIDE_CS_AUTOLOAD_NAME, GUIDE_CS_AUTOLOAD_PATH)
-	if runtime_present:
-		_context.add_autoload_singleton(GODO_AUTOLOAD_NAME, GODO_AUTOLOAD_PATH)
+	if not runtime_path.is_empty():
+		_context.add_autoload_singleton(GODO_AUTOLOAD_NAME, runtime_path)
 
 
 func _remove_autoload_if_present(name: String) -> void:
@@ -317,7 +318,8 @@ func _autoload_path(name: String) -> String:
 	for resource_path in [GUIDE_AUTOLOAD_PATH, GUIDE_CS_AUTOLOAD_PATH, GODO_AUTOLOAD_PATH]:
 		if _read_resource_uid(resource_path) == locator:
 			return resource_path
-	return locator
+	var uid := ResourceUID.text_to_id(locator)
+	return ResourceUID.get_id_path(uid) if ResourceUID.has_id(uid) else locator
 
 
 func _read_resource_uid(resource_path: String) -> String:

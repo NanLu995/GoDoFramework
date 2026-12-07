@@ -4,14 +4,19 @@ using System;
 
 namespace GoDo;
 
+internal interface IInputContextOwner
+{
+    bool ReleaseContextLease(ulong token);
+}
+
 /// <summary>拥有一个临时 Input Context Entry 的可乱序释放生命周期句柄。</summary>
 /// <remarks>Dispose 幂等；SetBaseContext 或 InputService Shutdown 后再次释放为空操作。</remarks>
 public sealed class InputContextLease : IDisposable
 {
-    private InputService? _owner;
+    private IInputContextOwner? _owner;
     private readonly ulong _token;
 
-    internal InputContextLease(InputService owner, ulong token)
+    internal InputContextLease(IInputContextOwner owner, ulong token)
     {
         _owner = owner;
         _token = token;
@@ -21,7 +26,7 @@ public sealed class InputContextLease : IDisposable
     /// <exception cref="InputOperationException">后端拒绝应用释放后的 Context 集合。</exception>
     public void Dispose()
     {
-        InputService? owner = _owner;
+        IInputContextOwner? owner = _owner;
         if (owner == null)
             return;
 

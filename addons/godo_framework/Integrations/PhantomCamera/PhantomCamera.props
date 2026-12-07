@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <GoDoIncludePhantomCamera Condition="'$(GoDoIncludePhantomCamera)' == '' and Exists('$(MSBuildProjectDirectory)/addons/phantom_camera/plugin.cfg')">true</GoDoIncludePhantomCamera>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(GoDoIncludePhantomCamera)' != 'true'">
+    <Compile Remove="addons/phantom_camera/**/*.cs" />
+    <Compile Remove="addons/godo_framework/Integrations/PhantomCamera/**/*.cs" />
+  </ItemGroup>
+</Project>

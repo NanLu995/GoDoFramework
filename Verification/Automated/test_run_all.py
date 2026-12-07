@@ -25,6 +25,27 @@ class RunAllIsolationTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.run_all = load_run_all_module()
 
+    def test_runtime_only_requires_a_named_integration_suite(self) -> None:
+        for suite in ("core", "all"):
+            with self.subTest(suite=suite), patch(
+                "sys.argv", ["run_all.py", "--suite", suite, "--runtime-only"]
+            ), patch("sys.stderr"), self.assertRaises(SystemExit) as error:
+                self.run_all.parse_arguments()
+            self.assertEqual(error.exception.code, 2)
+
+    def test_runtime_only_still_requires_the_selected_dependency(self) -> None:
+        godot = Path("godot")
+        with patch("sys.argv", ["run_all.py", "--suite", "guide", "--runtime-only"]), patch.object(
+            self.run_all, "resolve_godot_path", return_value=godot
+        ), patch.object(self.run_all, "run_editor_extension_check") as editor, patch.object(
+            self.run_all, "find_missing_optional_dependencies", return_value=["GUIDE"]
+        ) as dependencies, patch.object(self.run_all, "run_workbench_suite") as runtime:
+            with self.assertRaisesRegex(RuntimeError, "guide 集成验证缺少所需依赖"):
+                self.run_all.main()
+        dependencies.assert_called_once_with(("GUIDE / G.U.I.D.E-CSharp",))
+        editor.assert_not_called()
+        runtime.assert_not_called()
+
     def test_phantom_dependency_requires_verified_patch_version(self) -> None:
         with tempfile.TemporaryDirectory(prefix="godo-phantom-version-test-") as temporary:
             root = Path(temporary)

@@ -122,4 +122,6 @@ Settings 对正式文件损坏与双重损坏的处理沿用已验证的 SaveSer
 
 ### 自动回归验证
 
+CoreProbe 使用固定 v1 字节样本检查 Settings 数据往返和未知尾部拒绝。Godot 层把纯数据的宽高转换为业务使用的 `Vector2I`，并继续执行业务校验。
+
 `Verification/Automated/SettingsServiceRegression.tscn` 使用内存依赖和随机测试槽位验证项目默认 Locale、首次启动系统语言匹配、无模块兼容行为、单模块加载/应用/重复保存、多模块稳定顺序、损坏与更高版本、可选降级、关键阻断、重复注册、关闭边界、模块迁移、系统设置版本 1 兼容，以及既有平台和 SaveService 失败语义。目标用例数为 13。

@@ -67,6 +67,8 @@ if (result.HasValue)
 
 ### 自动回归验证
 
+CoreProbe 验证 `SaveSlot` 的等值比较、默认值和非法字符拒绝。存储容器的读写与故障恢复由 Godot 场景验证。
+
 `Verification/Automated/SaveServiceRegression.tscn` 使用随机 `godo-regression-*` 槽位验证 NotFound、保存读取与元数据、正式档损坏后的备份恢复、无备份损坏、正式档与备份双重损坏、健康备份保护、Codec 异常边界，以及正式档与备份的完整删除。runner 在最外层 `finally` 清理本次创建的全部槽位，不使用正式游戏槽位。
 
 ```powershell

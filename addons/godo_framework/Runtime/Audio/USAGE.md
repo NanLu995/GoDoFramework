@@ -131,6 +131,8 @@ float bgmVolume = audio.GetVolume(AudioGroup.Bgm);
 
 ## 性能与验证基线
 
+CoreProbe 可在纯 .NET 下验证 SFX 的资源键限额和高优先级抢占。实际播放及回收由 Godot 回归验证。
+
 - 非空间与 3D SFX 分别使用 NodePool，空闲 Voice 保持在场景树外，不在每次播放时 Instantiate/QueueFree。
 - BGM 过渡不是高频调用；每次请求会创建异步等待状态和一个绑定 AudioService 生命周期的 Tween，空闲时不执行逐帧更新。
 - 跟随位置只在存在活动跟随 Voice 时由 `_PhysicsProcess` 更新；最后一个跟随停止后立即关闭物理处理。热路径只遍历受 `MaxFollowingSfx3DVoices` 限制的预分配容器，不创建 List/数组、不使用 LINQ，也不扫描静态 3D Voice。

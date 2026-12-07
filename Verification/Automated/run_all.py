@@ -42,7 +42,7 @@ WORKBENCH_REGRESSION_SCENES = (
 )
 SUITE_SCENES = {
     "core": WORKBENCH_REGRESSION_SCENES,
-    "guide": ("GuideInputBackendRegression.tscn",),
+    "guide": ("GuideInputBackendRegression.tscn", "Demo3DInputProfileRegression.tscn"),
     "phantom": ("PhantomCameraRigRegression.tscn",),
     "friflo": ("FrifloEcsRegression.tscn",),
     "demo": (
@@ -73,8 +73,9 @@ SUITE_DEPENDENCIES = {
 GUIDE_AUTOLOAD_SEQUENCE = (
     ("GUIDE", "res://addons/guideCS/guide/guide.gd"),
     ("GuideCs", "res://addons/guideCS/Guide.cs"),
-    ("GoDoRuntime", "res://addons/godo_framework/Core/GoDoRuntime.tscn"),
+    ("GoDoRuntime", "res://addons/godo_framework/Bootstrap/GoDoRuntime.tscn"),
 )
+LEGACY_RUNTIME_SCENE_PATH = "res://addons/godo_framework/Core/GoDoRuntime.tscn"
 GUIDE_EDITOR_PLUGINS = (
     "res://addons/guideCS/guide/plugin.cfg",
     "res://addons/guideCS/plugin.cfg",
@@ -131,12 +132,20 @@ def parse_arguments() -> argparse.Namespace:
         help="验证分组；默认 all。",
     )
     parser.add_argument(
+        "--runtime-only",
+        action="store_true",
+        help="仅运行指定集成的运行时场景；适用于只安装该集成的验证项目。",
+    )
+    parser.add_argument(
         "--timeout",
         type=int,
         default=60,
         help="每个场景的超时秒数，默认 60。",
     )
-    return parser.parse_args()
+    arguments = parser.parse_args()
+    if arguments.runtime_only and arguments.suite in ("core", "all"):
+        parser.error("--runtime-only 需要指定 guide、phantom、friflo 或 demo 套件。")
+    return arguments
 
 
 def resolve_godot_path(argument: Path | None) -> Path:
@@ -283,7 +292,9 @@ def find_guide_autoload_issue() -> str | None:
         for index, (actual_name, actual_path) in enumerate(autoloads):
             if actual_name != expected_name:
                 continue
-            if not autoload_locator_matches(actual_path, expected_path):
+            if not autoload_locator_matches(actual_path, expected_path) and not (
+                expected_name == "GoDoRuntime" and actual_path == LEGACY_RUNTIME_SCENE_PATH
+            ):
                 return f"Autoload {expected_name} 指向 {actual_path}"
             positions.append(index)
             break
@@ -507,7 +518,7 @@ def _run_editor_extension_check(
         csproj_output = csproj_result.stdout + csproj_result.stderr
         if (
             csproj_result.returncode != 0
-            or "[GoDoCsprojManagerRegression] PASS (9/9)" not in csproj_output
+            or "[GoDoCsprojManagerRegression] PASS (10/10)" not in csproj_output
             or "SCRIPT ERROR:" in csproj_output
         ):
             print(f"[EDITOR] C# 项目配置 FAIL (exit={csproj_result.returncode})", file=sys.stderr)
@@ -690,7 +701,7 @@ def main() -> int:
 
         return 0 if run_all_suites(godot_path, arguments.skip_build, arguments.timeout) else 1
 
-    if not run_editor_extension_check(godot_path, arguments.timeout):
+    if not arguments.runtime_only and not run_editor_extension_check(godot_path, arguments.timeout):
         return 1
 
     missing_dependencies = find_missing_optional_dependencies(SUITE_DEPENDENCIES[arguments.suite])

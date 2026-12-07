@@ -20,15 +20,16 @@ public sealed partial class GoDoRuntimeLifecycleRegression : Node
         try
         {
             PackedScene runtimeScene = GD.Load<PackedScene>(
-                "res://addons/godo_framework/Core/GoDoRuntime.tscn");
+                "res://addons/godo_framework/Bootstrap/GoDoRuntime.tscn");
             GoDoRuntime original = GetNode<GoDoRuntime>("/root/GoDoRuntime");
 
-            await RunAsync("正常启动注册全部服务", VerifyInitialRuntimeAsync);
+            await RunAsync("正常启动注册全部服务", () => VerifyInitialRuntimeAsync(original));
+            await RunAsync("未观察任务异常进入运行时诊断", VerifyUnobservedTaskReportAsync);
             await RunAsync("关闭清理全部全局状态", () => VerifyShutdownAsync(original));
             await RunAsync("初始化失败后可重新启动", () => VerifyFailureRecoveryAsync(runtimeScene));
 
             await ShutdownRuntimeAsync(_replacement);
-            GD.Print($"[GoDoRuntimeLifecycleRegression] PASS ({_passed}/3)");
+            GD.Print($"[GoDoRuntimeLifecycleRegression] PASS ({_passed}/4)");
             GetTree().Quit(0);
         }
         catch (Exception exception)
@@ -47,20 +48,54 @@ public sealed partial class GoDoRuntimeLifecycleRegression : Node
         GD.Print($"[GoDoRuntimeLifecycleRegression] PASS: {name}");
     }
 
-    private async Task VerifyInitialRuntimeAsync()
+    private async Task VerifyInitialRuntimeAsync(GoDoRuntime runtime)
     {
         await NextFrameAsync();
         VerifyAllServices();
         Assert(MainThreadGuard.IsInitialized, "正常启动后未记录 Godot 主线程");
         Assert(GetTree().Root.HasNode("GoDoUI"), "UiRoot 未移动到 SceneTree 根节点");
+        Assert(runtime.ProcessPriority < ProcessPriority, "GoDoRuntime 必须先于默认优先级的业务节点处理帧");
+    }
+
+    private static Task VerifyUnobservedTaskReportAsync()
+    {
+        var error = new AggregateException(new InvalidOperationException("回归任务失败"));
+        var args = new UnobservedTaskExceptionEventArgs(error);
+        ErrorReport? received = null;
+        void OnError(ErrorReport report)
+        {
+            if (ReferenceEquals(report.Exception, error))
+                received = report;
+        }
+
+        ErrorHub.OnError += OnError;
+        try
+        {
+            GoDoRuntime.OnUnobservedTaskException(null, args);
+            Assert(received is { Level: ErrorLevel.Error, Module: "Runtime", Context: "UnobservedTaskException" },
+                "任务异常没有进入 Runtime 诊断。");
+            Assert(!args.Observed, "处理器改变了 .NET 对未观察任务异常的默认行为。");
+        }
+        finally
+        {
+            ErrorHub.OnError -= OnError;
+        }
+
+        return Task.CompletedTask;
     }
 
     private async Task VerifyShutdownAsync(GoDoRuntime original)
     {
+        Task pendingDelay = Services.Get<ISchedulerService>().DelayAsync(60);
+        var procedure = new ShutdownOrderProcedure(pendingDelay);
+        await Services.Get<IProcedureService>().ChangeAsync(procedure);
+        Assert(!pendingDelay.IsCompleted, "关闭前 Scheduler 等待应仍在执行");
+
         original.QueueFree();
         await NextFrameAsync();
         await NextFrameAsync();
 
+        Assert(procedure.SchedulerStoppedBeforeProcedure, "Procedure 生命周期取消前必须先关闭并注销 Scheduler");
         Assert(!GodotObject.IsInstanceValid(original), "GoDoRuntime 关闭后实例仍有效");
         Assert(!MainThreadGuard.IsInitialized, "GoDoRuntime 关闭后主线程记录未清理");
         Assert(!GetTree().Root.HasNode("GoDoRuntime"), "GoDoRuntime 关闭后仍留在根节点");
@@ -119,6 +154,23 @@ public sealed partial class GoDoRuntimeLifecycleRegression : Node
 
     private async Task NextFrameAsync() =>
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+
+    private sealed class ShutdownOrderProcedure(Task pendingDelay) : IProcedure
+    {
+        public string Name => nameof(ShutdownOrderProcedure);
+        public bool SchedulerStoppedBeforeProcedure { get; private set; }
+
+        public Task EnterAsync(ProcedureContext context)
+        {
+            context.LifetimeToken.Register(RecordSchedulerState);
+            return Task.CompletedTask;
+        }
+
+        public Task ExitAsync(ProcedureContext context) => Task.CompletedTask;
+
+        private void RecordSchedulerState() =>
+            SchedulerStoppedBeforeProcedure = pendingDelay.IsCanceled && !Services.TryGet<ISchedulerService>(out _);
+    }
 
     private static void Assert(bool condition, string message)
     {

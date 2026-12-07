@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/input/index.md
-translation_source_hash: sha256:f55e8dbadb7ce6733fa05e280bd783d7237798925d4ac8ddb14942cb05e17d2e
+translation_source_hash: sha256:4ff4cd4c2a47d9f8768ff9fea0e76a841339e796f9ce1cba9baed924f3395ad4
 ---
 
 # Read Semantic Input and Manage Contexts
@@ -8,6 +8,8 @@ translation_source_hash: sha256:f55e8dbadb7ce6733fa05e280bd783d7237798925d4ac8dd
 InputService lets game code read semantic Actions such as move, jump, and confirm instead of depending on a spacebar, gamepad button, or third-party plugin type. It provides the current render-frame snapshot, disposable Context ownership, the active device, and optional rebinding, persistence, and prompt-query interfaces. InputActionRouter handles prioritized discrete commands.
 
 The core InputService does not include a key-mapping backend. Without a backend, `IsReady` is `false`, and reading a Frame or changing Contexts fails explicitly. The framework currently provides an optional G.U.I.D.E-CSharp adapter.
+
+Nodes with the default process priority can read the current frame's input in `_Process()`. If you set `ProcessPriority` explicitly, use a value greater than the runtime's `-1` so the node runs after input sampling.
 
 ## When to use InputService
 

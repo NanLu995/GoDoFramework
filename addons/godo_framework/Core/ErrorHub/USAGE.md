@@ -126,9 +126,11 @@ GoDoRuntime 默认注册本地滚动文件 Reporter，将 Warning、Error 与 Fa
 
 ## GoDoRuntime 兜底
 
-GoDoRuntime 安装 `AppDomain.UnhandledException`，以 `Fatal`、模块 `Runtime` 上报进程级未处理异常。它不承诺捕获所有已经被 Godot 引擎处理的脚本回调异常。
+GoDoRuntime 将 `AppDomain.UnhandledException` 以 `Fatal` 上报，将 .NET 触发的 `TaskScheduler.UnobservedTaskException` 以 `Error` 上报，两者都归入 `Runtime` 模块。任务异常处理器保留 .NET 默认行为，任务的调用方仍负责正常观察和处理异常。
 
 ## 自动回归验证
+
+CoreProbe 验证输出适配器异常时的标准错误降级及后续监听通知。Godot 项目通过 GoDoRuntime 接入引擎控制台。
 
 `Verification/Automated/ErrorHubRegression.tscn` 验证最低等级过滤、结构化异常报告、嵌套与聚合异常诊断、Reporter 引用去重与移除、OnError 与 Reporter 异常隔离、递归上报降级、Fatal 只上报不主动退出，以及后台队列满汇总。runner 会恢复原始 `MinLevel` 并对称移除自己的监听者和 Reporter，不调用全局 Shutdown。
 

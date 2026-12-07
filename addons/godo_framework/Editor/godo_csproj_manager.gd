@@ -11,6 +11,7 @@ const GUIDE_GROUP := "  <ItemGroup Condition=\"'$(GoDoIncludeGuideInput)' != 'tr
 const PHANTOM_GROUP := "  <ItemGroup Condition=\"'$(GoDoIncludePhantomCamera)' != 'true'\">\n    <Compile Remove=\"addons/phantom_camera/**/*.cs\" />\n    <Compile Remove=\"addons/godo_framework/Integrations/PhantomCamera/**/*.cs\" />\n  </ItemGroup>"
 const FRIFLO_GROUP := "  <ItemGroup Condition=\"'$(GoDoIncludeFrifloEcs)' != 'true'\">\n    <Compile Remove=\"addons/godo_framework/Integrations/FrifloEcs/**/*.cs\" />\n  </ItemGroup>"
 const RELEASE_GROUP := "  <ItemGroup Condition=\"'$(Configuration)' == 'Release' or '$(Configuration)' == 'ExportRelease'\">\n    <Compile Remove=\"addons/godo_framework/Debugger/DebuggerOverlay.cs\" />\n  </ItemGroup>"
+const IMPORT_PATH := "addons/godo_framework/GoDo.props"
 
 
 func inspect(project_root: String = "res://", installed: Dictionary = {}) -> Dictionary:
@@ -50,8 +51,17 @@ func inspect(project_root: String = "res://", installed: Dictionary = {}) -> Dic
 
 	if not conflicts.is_empty():
 		return _result("conflict", false, false, "需要人工处理：%s" % "；".join(conflicts), project_path, missing, additions)
+	var props_exists := FileAccess.file_exists(project_root.path_join(IMPORT_PATH))
+	var imports: Array = project_xml.godo_imports
+	if not imports.is_empty():
+		if imports.size() != 1 or not imports[0] or not props_exists:
+			return _result("conflict", false, false, "GoDo.props 导入重复、有条件或文件缺失，项目配置保持只读。", project_path)
+		return _result("ready", true, false, "GoDo.props 已导入。", project_path)
 	if missing.is_empty():
 		return _result("ready", true, false, "GoDo 维护的项目配置已就绪。", project_path)
+	if props_exists and not _has_inline_rules(project_xml):
+		missing = PackedStringArray(["GoDo.props 导入"])
+		additions = PackedStringArray(['  <Import Project="%s" />' % IMPORT_PATH])
 	return _result("missing_rules", false, true, "缺少：%s" % "、".join(missing), project_path, missing, additions)
 
 
@@ -130,6 +140,17 @@ func _compact(value: String) -> String:
 	return value.replace(" ", "").replace("\t", "").replace("\r", "").replace("\n", "")
 
 
+func _has_inline_rules(project_xml: Dictionary) -> bool:
+	for name in ["godoincludeguideinput", "godoincludephantomcamera", "godoincludefrifloecs"]:
+		if project_xml.properties.has(name):
+			return true
+	for group in project_xml.item_groups:
+		for path in group.compile_removes:
+			if path.begins_with("addons/godo_framework/Integrations/") or path == "addons/godo_framework/Debugger/DebuggerOverlay.cs":
+				return true
+	return false
+
+
 func _read_project_xml(path: String) -> Dictionary:
 	var result := {
 		"readable": false,
@@ -137,6 +158,7 @@ func _read_project_xml(path: String) -> Dictionary:
 		"target_frameworks": PackedStringArray(),
 		"properties": {},
 		"item_groups": [],
+		"godo_imports": [],
 	}
 	var parser := XMLParser.new()
 	if parser.open(path) != OK:
@@ -161,6 +183,8 @@ func _read_project_xml(path: String) -> Dictionary:
 					if node_name != "project":
 						return result
 					result.sdk = _attribute(parser, "Sdk").strip_edges()
+				elif node_name == "import" and _attribute(parser, "Project").strip_edges().replace("\\", "/") == IMPORT_PATH:
+					result.godo_imports.append(depth == 2 and _attribute(parser, "Condition").strip_edges().is_empty())
 				elif node_name == "propertygroup":
 					property_group_depth = depth
 				elif property_group_depth >= 0 and depth == property_group_depth + 1:

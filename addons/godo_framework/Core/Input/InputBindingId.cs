@@ -27,10 +27,7 @@ public readonly struct InputBindingId : IEquatable<InputBindingId>
     /// <exception cref="ArgumentException"><paramref name="value"/> 为空、仅含空白或包含首尾空白。</exception>
     public static InputBindingId Create(string value)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(value);
-        if (!string.Equals(value, value.Trim(), StringComparison.Ordinal))
-            throw new ArgumentException("输入 Binding ID 不能包含首尾空白。", nameof(value));
-
+        IdentifierValidation.RequireUntrimmed(value, "输入 Binding ID 不能包含首尾空白。");
         return new InputBindingId(value);
     }
 

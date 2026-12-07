@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/getting-started/install-upgrade-uninstall.md
-translation_source_hash: sha256:2f1a16887d67aa3bc27545aa16e8c793f532829cfb3165b1c65e2e663fa684c3
+translation_source_hash: sha256:da1adaaf8896bef75ca9355d4d8ff6a5931ff62e57f43d97b486bc310a4d9c98
 ---
 
 # Install, Upgrade, and Uninstall the Framework
@@ -64,7 +64,7 @@ The framework does not automatically:
 - Add NuGet packages.
 - Copy build configuration from the workbench repository.
 
-Use **Project configuration → C# project** to inspect rules for installed GUIDE, Phantom Camera, and Friflo ECS adapters plus Release Debugger trimming. Repair is offered only for one ordinary root `.csproj` after showing the exact additions, and creates a non-overwriting `.godo-backup` first. Multiple projects, central package management, a non-Godot SDK, and conflicting rules remain read-only.
+Use **Project configuration → C# project** to inspect optional integrations and Release Debugger trimming. For a single standard project, preview and confirm `<Import Project="addons/godo_framework/GoDo.props" />` during first-time setup. Existing inline rules remain supported. The installer creates a `.godo-backup` without overwriting a previous backup. Multiple projects, central package management, a non-Godot SDK, and conflicting rules remain read-only.
 
 Setup reports an error when the root has no `.csproj`, has several `.csproj` files, has no built Debug assembly, or contains framework source newer than that assembly.
 
@@ -92,7 +92,7 @@ After all checks pass, click **Install Runtime**. The plugin installs:
 
 ```text
 Name: GoDoRuntime
-Path: res://addons/godo_framework/Core/GoDoRuntime.tscn
+Path: res://addons/godo_framework/Bootstrap/GoDoRuntime.tscn
 ```
 
 It rechecks actual state before installation and reads project configuration again afterward. A correct existing installation is not written twice.
@@ -167,7 +167,7 @@ Recommended process:
 8. Regenerate DataTable and other outputs, then validate optional integrations.
 9. Run the game project's automated tests and manually verify critical scenes.
 
-When its name and path still match, upgrading does not require reinstalling GoDoRuntime. The plugin never silently rewrites game code or migrates public API calls.
+If an existing project uses `res://addons/godo_framework/Core/GoDoRuntime.tscn`, replacing the complete framework directory preserves the registration. You can keep that path without reinstalling. Keep one `GoDoRuntime` Autoload per project.
 
 ### If game code modified the framework directory
 
@@ -200,7 +200,7 @@ For complete removal:
 
 After a successful removal, the message area shows `GoDoRuntime Autoload 已卸载，框架文件未删除。` If it shows `卸载调用已完成，但复查未通过` (the call completed but rechecking failed), keep the framework directory and inspect the checks and editor output. Disable the plugin and delete the directory only after the exact Autoload entry is gone.
 
-The uninstall button removes only an Autoload named `GoDoRuntime` that points exactly to the framework Runtime scene. It refuses when the path differs, another name owns the same path, or project configuration cannot be read, preventing accidental deletion of unrelated settings.
+The uninstall button removes only the `GoDoRuntime` Autoload when it points to the framework's current or legacy path. It refuses if the path differs, either framework path is registered under another name, or the project configuration cannot be read.
 
 The plugin does not delete framework files, game scenes, resource manifests, saves, input mappings, or export presets. The project decides which game data should be removed.
 

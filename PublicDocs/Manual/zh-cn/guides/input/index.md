@@ -4,6 +4,8 @@ InputService 让业务代码读取“移动、跳跃、确认”这类语义 Act
 
 核心 InputService 不自带按键映射后端。未安装后端时 `IsReady` 为 `false`，读取 Frame 或切换 Context 会明确失败。当前框架提供可选的 G.U.I.D.E-CSharp 适配。
 
+使用默认处理优先级的节点可以在 `_Process()` 读取当帧输入。若自行设置 `ProcessPriority`，将其设为大于 GoDoRuntime 的 `-1`，以便节点在输入采样之后处理。
+
 ## 什么时候使用 InputService
 
 适合：

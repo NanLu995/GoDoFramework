@@ -55,7 +55,7 @@ Friflo ECS 扩展检查根目录 `.csproj` 与可选 `Directory.Packages.props`�
 
 ### C# 项目配置
 
-“项目配置”统一报告中的“C# 项目配置”检查项只检查当前已安装框架模块需要的规则：GUIDE Input、Phantom Camera、Friflo ECS 的存在检测与 `Compile Remove`，以及 Release / ExportRelease 下的 Debugger 裁剪。普通单项目缺项时可经精确预览确认修复；写入前创建非覆盖 `.godo-backup`，写入后重新解析检查。工具不添加 NuGet 包，不复制 Demo/Verification 规则，也不改变 SDK、TargetFramework、Android 条件或用户已有的同名配置。多个 `.csproj`、中央包管理、非 Godot SDK、损坏 XML 或已有冲突规则保持只读。
+“项目配置”中的“C# 项目配置”检查已安装可选集成的编译规则和 Release / ExportRelease 的 Debugger 裁剪。普通单项目首次配置时，可预览并确认加入 `<Import Project="addons/godo_framework/GoDo.props" />`。已有内联规则的项目继续沿用原规则。写入前创建非覆盖 `.godo-backup`，写入后重新解析检查。NuGet、SDK、TargetFramework 和 Android 条件由目标项目维护。多个 `.csproj`、中央包管理、非 Godot SDK、损坏 XML 或冲突规则保持只读。
 
 Runtime 安装与 C# 规则修复是统一报告中的两项独立操作：综合提示会同时列出两边的待办，但 C# 规则需要人工维护时不会阻止已经通过 Runtime 安全检查的安装操作。SDK、TargetFramework、中央包管理或自定义规则仍由项目维护者决定，插件不会为了安装 Runtime 而改写这些配置。
 
@@ -90,7 +90,7 @@ Runtime 安装与 C# 规则修复是统一报告中的两项独立操作：综�
 
 - 当前引擎不低于 `plugin.cfg` 的 `min_godot_version`；兼容版本统一使用 `major.minor.patch`，当前最低版本为 `4.7.0`，最高已验证版本为 `4.7.2`；
 - 根目录存在 `.csproj`，并且已经至少成功编译一次；
-- `res://addons/godo_framework/Core/GoDoRuntime.tscn` 存在；最终场景类型由 Godot 的 Autoload 安装 API 校验；
+- 新安装使用 `res://addons/godo_framework/Bootstrap/GoDoRuntime.tscn`，最终场景类型由 Godot 的 Autoload 安装 API 校验。已有项目的 `res://addons/godo_framework/Core/GoDoRuntime.tscn` 可继续使用。多个名称指向任一框架路径时，需要先解决重复注册；
 - `GoDoRuntime` 名称尚未被占用；
 - 没有其他 Autoload 名称指向同一个 Runtime 场景。
 

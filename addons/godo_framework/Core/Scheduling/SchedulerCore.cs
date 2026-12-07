@@ -12,7 +12,7 @@ using System.Diagnostics;
 namespace GoDo;
 
 /// <summary>不依赖真实时钟的 Scheduler 队列与时间推进核心。</summary>
-internal sealed class SchedulerCore
+internal sealed partial class SchedulerCore
 {
     private const int ClockCount = 3;
     private const int PhaseCount = 2;
@@ -27,7 +27,6 @@ internal sealed class SchedulerCore
     private readonly double[,] _currentTimes = new double[ClockCount, PhaseCount];
     private readonly Dictionary<ulong, ScheduledEntry> _entries = new();
     private readonly ConcurrentQueue<CancellationRequest> _pendingCancellations = new();
-    private readonly SchedulerOwnerRegistry _ownerRegistry;
     private readonly Action<SchedulerCallbackError>? _callbackErrorHandler;
     private readonly int _maxCallbacksPerAdvance;
     private ulong _nextHandleValue = 1;
@@ -51,11 +50,14 @@ internal sealed class SchedulerCore
     /// <summary>等待下一次主线程更新处理的 CancellationToken 请求数。</summary>
     internal int PendingCancellationCount => _pendingCancellations.Count;
 
-    /// <summary>当前绑定了至少一个任务的场景 Owner 数量，仅用于回归与诊断。</summary>
-    internal int OwnerCount => _ownerRegistry.OwnerCount;
-
-    /// <summary>当前绑定到场景 Owner 的任务数量，仅用于回归与诊断。</summary>
-    internal int OwnedHandleCount => _ownerRegistry.HandleCount;
+    partial void InitializeOwnerTracking();
+    partial void ValidateOwner(ScheduleOptions options);
+    partial void TrackOwner(ScheduleOptions options, ScheduleHandle handle);
+    partial void UntrackOwner(ScheduleHandle handle);
+    partial void ClearOwners();
+#if DEBUG
+    partial void CaptureOwnerDebug(ScheduleOptions options, ScheduledEntry entry);
+#endif
 
     public SchedulerCore(
         Action<SchedulerCallbackError>? callbackErrorHandler = null,
@@ -71,7 +73,7 @@ internal sealed class SchedulerCore
 
         _callbackErrorHandler = callbackErrorHandler;
         _maxCallbacksPerAdvance = maxCallbacksPerAdvance;
-        _ownerRegistry = new SchedulerOwnerRegistry(CancelOwned);
+        InitializeOwnerTracking();
         for (int clock = 0; clock < ClockCount; clock++)
         {
             for (int phase = 0; phase < PhaseCount; phase++)
@@ -424,7 +426,7 @@ internal sealed class SchedulerCore
             RecordDebugResult(entries[index], SchedulerDebugEndReason.Shutdown);
 #endif
         _entries.Clear();
-        _ownerRegistry.Clear();
+        ClearOwners();
         for (int clock = 0; clock < ClockCount; clock++)
         {
             for (int phase = 0; phase < PhaseCount; phase++)
@@ -471,7 +473,7 @@ internal sealed class SchedulerCore
         if (callback is null && delayCompletion is null)
             throw new ArgumentNullException(nameof(callback));
         VerifyOptions(options);
-        _ownerRegistry.Validate(options.Owner);
+        ValidateOwner(options);
 
         if (_nextHandleValue == 0)
             throw new InvalidOperationException("Scheduler 句柄空间已耗尽。");
@@ -493,10 +495,11 @@ internal sealed class SchedulerCore
             options.Clock,
             options.Phase);
 #if DEBUG
-        entry.InitializeDebug(options.Owner);
+        entry.InitializeDebug();
+        CaptureOwnerDebug(options, entry);
 #endif
         _entries.Add(handleValue, entry);
-        _ownerRegistry.Track(options.Owner, entry.Handle);
+        TrackOwner(options, entry.Handle);
         GetQueue(options.Clock, options.Phase).Enqueue(entry);
         return entry.Handle;
     }
@@ -738,7 +741,7 @@ internal sealed class SchedulerCore
         if (!_entries.Remove(entry.Handle.Value))
             return false;
 
-        _ownerRegistry.Untrack(entry.Handle);
+        UntrackOwner(entry.Handle);
         return true;
     }
 
@@ -913,7 +916,7 @@ internal sealed class SchedulerCore
         }
 
 #if DEBUG
-        public void InitializeDebug(Godot.Node? owner)
+        public void InitializeDebug()
         {
             DebugCreatedTimestamp = Stopwatch.GetTimestamp();
             string kind = DelayCompletion is not null
@@ -930,13 +933,13 @@ internal sealed class SchedulerCore
                 string declaringType = Callback.Method.DeclaringType?.Name ?? "UnknownType";
                 DebugLabel = LimitDebugText($"{kind}: {declaringType}.{Callback.Method.Name}");
             }
+        }
 
-            if (owner is null)
-                return;
-
-            DebugOwnerName = LimitDebugText(owner.Name.ToString());
-            DebugOwnerPath = LimitDebugText(owner.GetPath().ToString());
-            DebugOwnerInstanceId = owner.GetInstanceId();
+        public void SetOwnerDebug(string name, string path, ulong instanceId)
+        {
+            DebugOwnerName = LimitDebugText(name);
+            DebugOwnerPath = LimitDebugText(path);
+            DebugOwnerInstanceId = instanceId;
         }
 #endif
 

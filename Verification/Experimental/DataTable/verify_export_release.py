@@ -73,7 +73,7 @@ config/features=PackedStringArray("4.7", "C#", "GL Compatibility")
 
 [autoload]
 
-GoDoRuntime="*res://addons/godo_framework/Core/GoDoRuntime.tscn"
+GoDoRuntime="*res://addons/godo_framework/Bootstrap/GoDoRuntime.tscn"
 
 [dotnet]
 

@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <GoDoIncludeFrifloEcs Condition="'$(GoDoIncludeFrifloEcs)' == '' and Exists('$(MSBuildProjectDirectory)/addons/godo_framework/Integrations/FrifloEcs/Runtime/EcsWorldHost.cs')">true</GoDoIncludeFrifloEcs>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(GoDoIncludeFrifloEcs)' != 'true'">
+    <Compile Remove="addons/godo_framework/Integrations/FrifloEcs/**/*.cs" />
+  </ItemGroup>
+</Project>

@@ -75,7 +75,7 @@ func _refresh_view() -> Dictionary:
 	_render_report(runtime_state, csproj_state, status)
 	_repair_button.disabled = not csproj_state.can_repair
 	_install_button.disabled = not _runtime_controller.can_install(runtime_state)
-	_uninstall_button.disabled = not runtime_state.autoload_healthy or not runtime_state.project_config_readable
+	_uninstall_button.disabled = not _runtime_controller.can_uninstall(runtime_state)
 	return status
 
 

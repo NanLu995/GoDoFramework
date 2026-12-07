@@ -198,7 +198,9 @@ if (input.TryGetRebindingPersistence(out IInputRebindingPersistence? persistence
 
 ## 生命周期与线程
 
-- InputService 与 InputActionRouter 由 GoDoRuntime 依次创建并注册；后端就绪后 GoDoRuntime 每帧严格执行 `InputService.Update → InputActionRouter.Dispatch`。读取当前 Frame 的业务节点应在 GoDoRuntime 之后处理；框架不会覆盖业务显式设置的更早 `process_priority`。
+- InputService 与 InputActionRouter 由 GoDoRuntime 依次创建并注册。后端就绪后，GoDoRuntime 每帧先采样再派发。框架入口场景的 `process_priority` 为 `-1`，默认优先级为 `0` 的业务节点可以在 `_Process()` 中读取当帧快照。自定义业务处理优先级时，需保留它在 GoDoRuntime 之后。
+- Frame、Context Lease 与 Router 通过各自的内部接口访问 InputService，分别读取帧、释放租约和查询路由所需的 Action 与 Context 版本。
+- 纯 .NET Core 使用 `System.Numerics.Vector3` 保存内部输入值，Godot 后端和业务 API 继续使用原有 Godot 向量。CoreProbe 检查帧读取和单帧派发。
 - 所有服务 API、后端初始化、采样、Context 和关闭操作仅允许 Godot 主线程调用。
 - 重绑定捕获任务由后端信号在主线程完成；服务关闭前必须取消未完成捕获。
 - 绑定加载应在后端安装完成后、进入依赖输入的游戏流程前执行；保存只在玩家确认设置时调用。

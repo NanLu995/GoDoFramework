@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/troubleshooting/index.md
-translation_source_hash: sha256:0ba7958cf7e4a536cb4469c85a0a764ae472037f1169147b01e3ff26a7671670
+translation_source_hash: sha256:aa5c2221c177dadea85613106a40e199f01c5921bdac5672a8627610ac1a8ea6
 ---
 
 # Troubleshooting
@@ -15,7 +15,7 @@ This page is organized by runtime symptom. Find the closest match and confirm ca
 
 - The project uses the Godot .NET version declared in Getting Started.
 - Exactly one `.csproj` exists at root and a Debug build succeeded.
-- `addons/godo_framework/Core/GoDoRuntime.tscn` exists.
+- `addons/godo_framework/Bootstrap/GoDoRuntime.tscn` exists. If the project still uses the legacy Autoload path, also verify that `addons/godo_framework/Core/GoDoRuntime.tscn` exists.
 - No other Autoload owns `GoDoRuntime` or points another name to the same path.
 
 **Fix:** Resolve the earliest Setup error and refresh. Never manually add a second Runtime. See [Install, Upgrade, and Uninstall](../getting-started/install-upgrade-uninstall.md).

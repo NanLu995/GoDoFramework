@@ -1,5 +1,3 @@
-using Godot;
-
 #nullable enable
 
 namespace GoDo;
@@ -73,7 +71,8 @@ public sealed class RemoteErrorReporterTemplate : IErrorReporter
         catch (System.Exception ex)
         {
             // 网络层失败绝不可以再抛回 ErrorHub，否则可能死循环上报错误。
-            GD.PrintErr($"[RemoteErrorReporterTemplate] 上报到 {_endpoint} 失败: {ex.Message}");
+            DiagnosticOutput.Write(DiagnosticOutputKind.FallbackError,
+                $"[RemoteErrorReporterTemplate] 上报到 {_endpoint} 失败: {ex.Message}");
         }
     }
 }
