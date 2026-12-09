@@ -63,6 +63,8 @@ python addons/godo_framework/Tools/DataTable/godo_datatable.py compare-manifests
 
 `check` 只判断源数据能否成功编译，不要求已有生成产物。`verify-generated` 先执行同样的全量校验和内存构建，再只读比较运行时 Manifest、必要的目标 Manifest、全部 `.gdtb` 和聚合 C#；缺失、额外或内容过期均返回退出码 `1`。
 
+同一张表的字段必须生成不同的 C# 属性名。例如 `item_code` 和 `itemCode` 都生成 `ItemCode`，因此会在读取 Schema 时失败。诊断列出表名、两个字段和生成的属性名，保留现有产物。修改其中一个 Schema 字段并同步 CSV 列名后重试。不同表可以各有同名字段。
+
 当数据集同时包含 Shared 与端侧专属表时，运行时目录额外生成 `manifest.client.json` 或 `manifest.server.json`。它们只描述允许目标携带的表；全 Shared 数据集只保留一份 `manifest.json`。目标 Manifest 的 `schema_hash` / `content_hash` 只覆盖该目标实际允许携带的表，同时保留共享摘要用于客户端与权威服务器兼容性比较。
 
 ### 跨语言 Manifest 兼容契约
@@ -100,6 +102,8 @@ Schema JSON 是工具维护的内部项目文件，不要求开发者手写；�
 
 主窗口的 Schema 首行在路径与浏览控件后提供“校验 / 新建 / 编辑”三个紧凑按钮；“校验”只读取并显示全部数据的完整诊断。“数据表导出”行提供数据表 ID 下拉框、“导出当前表...”和“导出全部表...”：“导出当前表...”的确认窗口会列出目标 `.gdtb`、数据集元数据和聚合 C#；“导出全部表...”会先展示数据目录与 C# 文件并要求确认。外部 Python 在独立线程中执行，操作期间禁止并发 DataTable 命令；导出成功后通知 Godot 重新扫描文件。禁用插件时若命令仍在运行，会等待该进程结束并可靠回收线程。
 
+全量和单表导出都将确认绑定到预览时的 Schema 路径和文件内容。确认前若切换 Schema 或修改文件，编辑器会要求重新预览。编译器也会核对它实际读取的内容，避免后台进程启动期间的文件修改改变写入目标。检查失败时保留原有产物。
+
 Windows 下编辑器诊断通过 `user://` 中单次使用的 ASCII/Base64 临时载荷传递，回到主线程后按 UTF-8 解码并立即删除，避免 Godot 子进程捕获按系统代码页产生乱码。该文件不位于项目目录、不参与导出；普通 Python CLI 输出保持不变。
 
 ### 导出过滤与可靠发布门禁
@@ -122,6 +126,8 @@ python addons/godo_framework/Tools/DataTable/godo_datatable_export.py `
 `--mode` 可取 `release`、`debug` 或 `pack`，分别调用 Godot 的 `--export-release`、`--export-debug` 与 `--export-pack`。默认递归扫描 `<project>/DataTables/**/*.datatable.schema.json`；可重复传入 `--schema` 指定 Schema。包装脚本逐个输出正在校验的 Schema；任一项失败时输出“校验失败，未启动 Godot 导出”并返回 `1`，全部通过后输出“校验通过，开始 ... 导出”再启动 Godot。Godot 一旦启动，脚本原样返回其退出码。包装脚本只负责编排本地命令，不修改 `export_presets.cfg`。
 
 ## 失败语义与写入边界
+
+新生成的 Manifest 为每张表记录未压缩 payload 的 `payload_sha256`，包括 Client 和 Server 子集。该字段与二进制头记录同一份 SHA-256。跨语言兼容检查继续使用规范化数据的 `content_hash`。更新生成器后，发布前在同一次生成中更新 Manifest 和 C# 读取器，再运行 `verify-generated`。
 
 - 成功返回退出码 `0`；数据诊断、Schema 错误、路径错误或 I/O 失败返回 `1`；
 - `check` 会实际完成解析、跨表校验、二进制构建、摘要和 C# 生成，但只保留内存结果；

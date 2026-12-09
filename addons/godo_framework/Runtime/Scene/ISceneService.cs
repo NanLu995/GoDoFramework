@@ -28,7 +28,8 @@ public interface ISceneService
     /// <summary>
     /// 异步加载并替换当前主场景，同时报告该次请求的加载进度并允许调用方在提交前取消。
     /// <para>
-    /// 取消不会中止 ResourceHub 中可能共享的底层加载；一旦开始同步提交新场景，取消不再撤销提交。
+    /// 在目标节点挂载后、赋值给 <see cref="SceneTree.CurrentScene"/> 前复查取消和节点状态。
+    /// 此时取消会释放候选节点并保留原主场景。ResourceHub 中可能共享的底层加载仍可完成。
     /// </para>
     /// </summary>
     /// <param name="key">目标 PackedScene 的资源键。</param>
@@ -36,7 +37,7 @@ public interface ISceneService
     /// <param name="cancellationToken">调用方取消标记。</param>
     /// <returns>成功提交并成为 CurrentScene 的新场景节点。</returns>
     /// <exception cref="InvalidOperationException">服务未进入场景树，或已有场景切换正在执行。</exception>
-    /// <exception cref="OperationCanceledException">调用方在场景提交前取消请求。</exception>
+    /// <exception cref="OperationCanceledException">调用方在提交前的取消检查中已取消请求，异常保留原调用方令牌。</exception>
     /// <exception cref="SceneChangeException">场景加载、实例化、提交或服务生命周期发生失败。</exception>
     Task<Node> ChangeAsync(
         ResourceKey key,

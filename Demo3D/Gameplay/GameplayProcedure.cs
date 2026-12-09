@@ -16,7 +16,7 @@ public sealed class GameplayProcedure : IProcedure
     private PauseModal? _pauseModal;
     private IDisposable? _pauseRequest;
     private UiScope<ReturnToMenuConfirmation>? _returnConfirmation;
-    private int _collectedCount;
+    private ObservableValue<int>? _collectedCount;
 
     public string Name => "Gameplay";
 
@@ -24,7 +24,8 @@ public sealed class GameplayProcedure : IProcedure
     {
         _context = context;
         _pauseModal = null;
-        _collectedCount = 0;
+        var collectedCount = new ObservableValue<int>(0);
+        _collectedCount = collectedCount;
         IUiService ui = context.GetService<IUiService>();
         context.LifetimeToken.Register(ReleasePause);
         context.RegisterCleanup(() =>
@@ -32,6 +33,7 @@ public sealed class GameplayProcedure : IProcedure
             if (ReferenceEquals(_context, context))
             {
                 _context = null;
+                _collectedCount = null;
                 CloseGameplayMenus(ui);
             }
         });
@@ -46,34 +48,43 @@ public sealed class GameplayProcedure : IProcedure
         }
 
         context.GetService<ICameraService>().ActivatePrimary(Demo3DKeys.GameplayCamera);
-        UiScope<Control> hud = ui.OpenScoped<Control>(
-            Demo3DKeys.GameplayHud,
-            UiLayer.Scene);
-        context.RegisterCleanup(hud);
+        context.RegisterCleanup(OpenHud(ui));
         context.Events.On<CollectibleCollectedEvent>(OnCollectibleCollected);
         context.Events.On<PauseRequestedEvent>(OnPauseRequested);
         context.Events.On<ResumeSelectedEvent>(OnResumeSelected);
         context.Events.On<ReturnToMenuSelectedEvent>(OnReturnToMenuSelected);
         context.GetService<IInputService>().SetBaseContext(Demo3DInput.Gameplay);
-        EventChannel.Emit(new CollectionProgressChangedEvent(_collectedCount, CollectibleTotal));
+        EventChannel.Emit(new CollectionProgressChangedEvent(collectedCount.Value, CollectibleTotal));
     }
 
     public Task ExitAsync(ProcedureContext context)
     {
         _context = null;
+        _collectedCount = null;
         CloseGameplayMenus(context.GetService<IUiService>());
         return Task.CompletedTask;
     }
 
     private void OnCollectibleCollected(CollectibleCollectedEvent evt)
     {
-        if (_context == null)
+        if (_context is not { } context || _collectedCount is not { } collectedCount)
             throw new InvalidOperationException("GameplayProcedure 尚未进入，不能处理收集事件。");
 
-        _collectedCount++;
-        EventChannel.Emit(new CollectionProgressChangedEvent(_collectedCount, CollectibleTotal));
-        if (_collectedCount >= CollectibleTotal)
-            _context.TryRequestChange<ResultProcedure>();
+        int current = collectedCount.Value + 1;
+        collectedCount.Value = current;
+        EventChannel.Emit(new CollectionProgressChangedEvent(current, CollectibleTotal));
+        if (current >= CollectibleTotal)
+            context.TryRequestChange<ResultProcedure>();
+    }
+
+    internal UiScope<GameplayHud> OpenHud(IUiService ui)
+    {
+        ObservableValue<int> collectedCount = _collectedCount
+            ?? throw new InvalidOperationException("GameplayProcedure 尚未初始化收集进度。");
+        return ui.OpenScoped<GameplayHud>(
+            Demo3DKeys.GameplayHud,
+            UiLayer.Scene,
+            view => view.ConfigureCollectionProgress(collectedCount, CollectibleTotal));
     }
 
     internal bool TryHandleCancel()

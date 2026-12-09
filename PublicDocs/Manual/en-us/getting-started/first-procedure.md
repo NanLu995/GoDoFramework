@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/getting-started/first-procedure.md
-translation_source_hash: sha256:2864c5c78f7487837d3cc912bc729a501bad3998617efcaf8f75092be370b7e3
+translation_source_hash: sha256:1777e46d4b3cb2fa1f42363bc62a0c3cb786033b06bedd9722afa85691d80508
 ---
 
 # Create Your First Game Flow
@@ -72,6 +72,8 @@ public partial class Boot : Control
 
         try
         {
+            var runtime = GetNode<GoDoRuntime>("/root/GoDoRuntime");
+            await runtime.WaitUntilReadyAsync();
             IProcedureService procedures = Services.Get<IProcedureService>();
             await procedures.ChangeAsync<WelcomeProcedure>();
             _statusLabel.Text = $"Current flow: {procedures.Current?.Name}";
@@ -87,7 +89,9 @@ public partial class Boot : Control
 
 GoDoRuntime registers framework services but does not choose the game's first flow. `Boot` is the game-owned entry point, so it explicitly enters `WelcomeProcedure` after its scene is ready.
 
-The code awaits the change before updating the screen. It also displays and reports failures at the game startup boundary instead of leaving the player with a blank window.
+`WaitUntilReadyAsync` waits for the framework to register its services and mount its UI root. The code then awaits the first Procedure before updating the screen. It also displays and reports failures at the game startup boundary.
+
+For a graceful exit, route menu and window close requests through the same game-owned exit flow. Finish any gameplay work, such as saving progress, then await `runtime.StopAsync()` on the Godot main thread before calling `GetTree().Quit()`. Set `GetTree().AutoAcceptQuit = false` if the game handles window close requests. Repeated framework stop requests share the result, and cleanup failures reach the exit flow as an aggregate exception.
 
 ## 3. Create the startup scene
 

@@ -14,17 +14,29 @@ namespace GoDo
         {
             // ── 注册表 ────────────────────────────────
             private readonly Dictionary<Type, object> _registry = new();
+#if DEBUG
+            private EventDebugCapture? _debugCapture;
+#endif
 
             // ── 公开 API ──────────────────────────────
 
             internal void Emit<T>(T evt) where T : struct, IEventMessage
             {
+                MainThreadGuard.VerifyAccess();
                 // P1: 缓存 typeof(T)，避免重复调用
                 var type = typeof(T);
 
                 LogHub.Debug($"Emit → {type.Name}", "EventChannel");
+#if DEBUG
+                EventDebugCapture? capture = _debugCapture;
+                if (_registry.TryGetValue(type, out var group))
+                    ((HandlerGroup<T>)group).Dispatch(evt, capture);
+                else
+                    capture?.Record(type, successes: 0, failures: 0);
+#else
                 if (_registry.TryGetValue(type, out var group))
                     ((HandlerGroup<T>)group).Dispatch(evt);
+#endif
             }
 
             internal void On<T>(Action<T> handler, int priority = 0)
@@ -90,6 +102,12 @@ namespace GoDo
             internal void Off<T>(Action<T> handler)
                 where T : struct, IEventMessage
             {
+                MainThreadGuard.VerifyAccess();
+                Remove(handler);
+            }
+
+            internal void Remove<T>(Action<T> handler) where T : struct, IEventMessage
+            {
                 if (handler == null) return;
                 if (_registry.TryGetValue(typeof(T), out var group))
                     ((HandlerGroup<T>)group).Remove(handler);
@@ -97,6 +115,7 @@ namespace GoDo
 
             internal void ClearAll<T>() where T : struct, IEventMessage
             {
+                MainThreadGuard.VerifyAccess();
 #if DEBUG
                 // R5: 提示开发者此操作的风险
                 if (_registry.ContainsKey(typeof(T)))
@@ -118,6 +137,7 @@ namespace GoDo
 
             internal int GetListenerCount<T>() where T : struct, IEventMessage
             {
+                MainThreadGuard.VerifyAccess();
                 if (_registry.TryGetValue(typeof(T), out var group))
                     return ((HandlerGroup<T>)group).Count;
                 return 0;
@@ -125,17 +145,41 @@ namespace GoDo
 
             internal void DumpRegistry()
             {
+                MainThreadGuard.VerifyAccess();
                 DiagnosticOutput.Write(DiagnosticOutputKind.Information, "── EventChannel Registry ──");
                 foreach (var kv in _registry)
                     DiagnosticOutput.Write(DiagnosticOutputKind.Information, $"  {kv.Key.Name}: {((IHandlerGroup)kv.Value).Count} listener(s)");
                 DiagnosticOutput.Write(DiagnosticOutputKind.Information, "───────────────────────────");
             }
 
-            internal EventDebugEntry[] GetDebugSnapshot()
+            internal EventDebugCapture StartDebugCapture()
             {
                 MainThreadGuard.VerifyAccess();
+                _debugCapture?.Stop();
+                return _debugCapture = new EventDebugCapture();
+            }
 
-                var snapshot = new EventDebugEntry[_registry.Count];
+            internal void StopDebugCapture(EventDebugCapture capture)
+            {
+                MainThreadGuard.VerifyAccess();
+                if (ReferenceEquals(_debugCapture, capture))
+                {
+                    capture.Stop();
+                    _debugCapture = null;
+                }
+            }
+
+            internal EventDebugEntry[] GetDebugSnapshot(EventDebugCapture? capture)
+            {
+                MainThreadGuard.VerifyAccess();
+                int count = _registry.Count;
+                if (capture is not null)
+                {
+                    foreach (Type type in capture.Counts.Keys)
+                        if (!_registry.ContainsKey(type))
+                            count++;
+                }
+                var snapshot = new EventDebugEntry[count];
                 int index = 0;
                 foreach (KeyValuePair<Type, object> item in _registry)
                 {
@@ -143,6 +187,12 @@ namespace GoDo
                         item.Key,
                         ((IHandlerGroup)item.Value).Count);
                     index++;
+                }
+                if (capture is not null)
+                {
+                    foreach (Type type in capture.Counts.Keys)
+                        if (!_registry.ContainsKey(type))
+                            snapshot[index++] = new EventDebugEntry(type, 0);
                 }
 
                 Array.Sort(snapshot, CompareDebugEntries);
@@ -250,6 +300,7 @@ namespace GoDo
 
             private HandlerGroup<T> GetOrCreate<T>() where T : struct, IEventMessage
             {
+                MainThreadGuard.VerifyAccess();
                 if (!_registry.TryGetValue(typeof(T), out var group))
                 {
                     group = new HandlerGroup<T>();
@@ -328,8 +379,16 @@ namespace GoDo
                         RemoveFromList(_handlers, handler);
                 }
 
+#if DEBUG
+                public void Dispatch(T evt, EventDebugCapture? capture)
+#else
                 public void Dispatch(T evt)
+#endif
                 {
+#if DEBUG
+                    int successes = 0;
+                    int failures = 0;
+#endif
                     _dispatchDepth++;
 
                     try
@@ -349,9 +408,17 @@ namespace GoDo
                             try
                             {
                                 entry.Handler(evt);
+#if DEBUG
+                                if (capture is not null)
+                                    successes++;
+#endif
                             }
                             catch (Exception ex)
                             {
+#if DEBUG
+                                if (capture is not null)
+                                    failures++;
+#endif
                                 ErrorHub.Report(ex, "EventChannel", context: $"Emit<{typeof(T).Name}>");
                             }
                         }
@@ -364,6 +431,9 @@ namespace GoDo
                         // 否则内层派发会破坏外层正在使用的索引和顺序。
                         if (_dispatchDepth == 0)
                             ApplyPendingChanges();
+#if DEBUG
+                        capture?.Record(typeof(T), successes, failures);
+#endif
                     }
                 }
 

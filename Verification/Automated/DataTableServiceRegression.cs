@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Game.DataTables.Base;
 using Godot;
 using GoDo;
+using GodotFileAccess = Godot.FileAccess;
 
 #nullable enable
 
@@ -106,6 +107,10 @@ public sealed partial class DataTableServiceRegression : Node
                 "format_version");
             await AssertOversizedManifestFailureAsync(service);
 
+            const string pairFixtures = "res://Verification/Automated/Fixtures/DataTableService/ManifestPair";
+            if (GodotFileAccess.FileExists($"{pairFixtures}/Mixed/manifest.json"))
+                await VerifyPayloadManifestPairAsync(pairFixtures);
+
             GD.Print("[DataTableServiceRegression] PASS (14/14)");
             GetTree().Quit(0);
         }
@@ -129,13 +134,62 @@ public sealed partial class DataTableServiceRegression : Node
         throw new InvalidOperationException("已取消的加载没有抛出 OperationCanceledException。");
     }
 
+    private static async Task VerifyPayloadManifestPairAsync(string fixtures)
+    {
+        await BaseDataTables.LoadFromAsync($"{fixtures}/Legacy");
+        Assert(BaseDataTables.Items.Get("iron_sword").Price == 120, "新读取器不能读取旧 Manifest");
+        BaseDataTables.Unload();
+
+        string directory = ProjectSettings.GlobalizePath($"user://datatable-pair-{Guid.NewGuid():N}");
+        string[] files = ["manifest.json", "ItemCategory.gdtb", "Reward.gdtb", "Item.gdtb"];
+        Directory.CreateDirectory(directory);
+        try
+        {
+            foreach (string file in files)
+                File.WriteAllBytes(Path.Combine(directory, file), ReadFixture($"{fixtures}/Mixed/{file}"));
+
+            var progress = new List<DataTableLoadProgress>();
+            await AssertLoadFailureAsync(
+                () => BaseDataTables.LoadFromAsync(directory, progress.Add), "payload 摘要与 Manifest 不匹配");
+            Assert(progress.Count > 1, "混批回归未覆盖前序已读取的表");
+            Assert(!BaseDataTables.IsLoaded, "混批失败后仍公开了数据集");
+            AssertThrows<InvalidOperationException>(() => _ = BaseDataTables.ItemCategories,
+                "混批失败后仍可访问已读取的表");
+
+            File.WriteAllBytes(Path.Combine(directory, "Item.gdtb"), ReadFixture("res://DataTables/Base/Runtime/Item.gdtb"));
+            await BaseDataTables.LoadFromAsync(directory);
+            Assert(BaseDataTables.Items.Get("iron_sword").Price == 120, "换回正确二进制后重试失败");
+            BaseDataTables.Unload();
+
+            await AssertLoadFailureAsync(() => BaseDataTables.LoadFromAsync($"{fixtures}/Malformed"), "payload_sha256");
+            await AssertLoadFailureAsync(() => BaseDataTables.LoadFromAsync($"{fixtures}/Incomplete"), "payload_sha256");
+            Assert(!BaseDataTables.IsLoaded, "错误的 Manifest 摘要导致数据集发布");
+        }
+        finally
+        {
+            foreach (string file in files)
+                File.Delete(Path.Combine(directory, file));
+            Directory.Delete(directory);
+        }
+        GD.Print("[DataTableManifestPairRegression] PASS (5/5)");
+    }
+
+    private static byte[] ReadFixture(string path)
+    {
+        using GodotFileAccess file = GodotFileAccess.Open(path, GodotFileAccess.ModeFlags.Read) ??
+            throw new InvalidOperationException($"无法读取 DataTable 回归资源：{path}");
+        return file.GetBuffer(checked((long)file.GetLength()));
+    }
+
     private static async Task AssertLoadFailureAsync(Func<Task> action, string message)
     {
         try
         {
             await action();
         }
-        catch (DataTableLoadException exception) when (exception.Message.Contains(message, StringComparison.Ordinal))
+        catch (DataTableLoadException exception) when (
+            exception.Message.Contains(message, StringComparison.Ordinal) ||
+            exception.GetBaseException().Message.Contains(message, StringComparison.Ordinal))
         {
             return;
         }

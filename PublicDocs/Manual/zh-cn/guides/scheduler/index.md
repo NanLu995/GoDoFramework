@@ -143,6 +143,28 @@ await scheduler.DelayAsync(
 
 如果等待属于一个 Node，可同时使用 Owner 和 Procedure 的 CancellationToken：Owner 负责场景生命周期，Token 负责流程主动取消。
 
+### 等待事件并设置超时
+
+例如在进入房间时等待业务发布 `RoomReady`。先建立等待，再发起可能同步发布事件的操作。`RoomReady` 是项目中实现 `IEventMessage` 的值类型事件。
+
+```csharp
+Task<RoomReady> pending = scheduler.WaitForEventAsync<RoomReady>(
+    5.0, ScheduleOptions.RealTime, cancellationToken);
+RequestRoomEntry();
+
+try
+{
+    RoomReady ready = await pending;
+    ShowRoom(ready);
+}
+catch (TimeoutException)
+{
+    ShowConnectionTimeout();
+}
+```
+
+等待接收下一条 `RoomReady` 事件。使用 `RealTime` 时，暂停期间也会推进超时。事件仍按 EventChannel 的派发顺序到达。取消 Token、Owner 退树或框架关闭时，等待以 `OperationCanceledException` 结束。每次结算都会解除订阅。多个相同类型的等待可能收到同一条广播。
+
 ## 6. 选择 Process 或 Physics
 
 默认 `Process` 适用于 UI、流程、音频控制和一般业务延迟。只有回调需要与物理更新边界对齐时才选择：
@@ -201,7 +223,7 @@ Debug 构建展开 GoDo Debugger 的 **运行时 / Scheduler** 页面，可以�
 - 物理回调仍不完全确定：Physics 只是派发阶段，不是确定性 Tick 系统。
 - Release 中无法读取调试快照：Scheduler 快照仅供 Debugger 的 Debug 构建使用。
 
-精确接口可查询 <xref:GoDo.ISchedulerService>、<xref:GoDo.ScheduleOptions>、<xref:GoDo.ScheduleClock>、<xref:GoDo.SchedulePhase> 和 <xref:GoDo.ScheduleHandle>。
+精确接口可查询 <xref:GoDo.ISchedulerService>、<xref:GoDo.SchedulerExtensions>、<xref:GoDo.ScheduleOptions>、<xref:GoDo.ScheduleClock>、<xref:GoDo.SchedulePhase> 和 <xref:GoDo.ScheduleHandle>。
 
 ## 能力全景图
 

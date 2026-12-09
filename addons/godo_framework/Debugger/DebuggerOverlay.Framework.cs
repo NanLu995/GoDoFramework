@@ -28,6 +28,11 @@ public sealed partial class DebuggerOverlay : CanvasLayer
         private Label? _eventsListenersValue;
         private Label? _eventsMatchStatus;
         private Tree? _eventsTree;
+        private Button? _eventCaptureToggle;
+        private Label? _eventCaptureStatus;
+        private EventChannel.EventDebugCapture? _eventCapture;
+        private readonly Dictionary<Type, TreeItem> _eventCaptureRows = new();
+        private long _renderedCapturePublications;
         private Label? _eventsSelectionDetail;
         private Label? _eventsListenerSourcesStatus;
         private Tree? _eventsListenerSourcesTree;
@@ -60,10 +65,12 @@ public sealed partial class DebuggerOverlay : CanvasLayer
             _eventsSearch!.TextChanged += OnEventsSearchChanged;
             _eventsSearch.TextSubmitted += OnEventsSearchSubmitted;
             _eventsTree!.ItemSelected += OnEventItemSelected;
+            _eventCaptureToggle!.Pressed += OnEventCapturePressed;
         }
 
         public void DisconnectSignals()
         {
+            StopEventCapture();
             if (IsInstanceValid(_servicesSearch))
             {
                 _servicesSearch.TextChanged -= OnServicesSearchChanged;
@@ -78,14 +85,20 @@ public sealed partial class DebuggerOverlay : CanvasLayer
             }
             if (IsInstanceValid(_eventsTree))
                 _eventsTree.ItemSelected -= OnEventItemSelected;
+            if (IsInstanceValid(_eventCaptureToggle))
+                _eventCaptureToggle.Pressed -= OnEventCapturePressed;
         }
 
         public void ReleaseInactiveFocus(IDebugPanel page)
         {
             if (!IsServices(page) && IsInstanceValid(_servicesSearch))
                 _servicesSearch.ReleaseFocus();
-            if (!IsEvents(page) && IsInstanceValid(_eventsSearch))
-                _eventsSearch.ReleaseFocus();
+            if (!IsEvents(page))
+            {
+                StopEventCapture();
+                if (IsInstanceValid(_eventsSearch))
+                    _eventsSearch.ReleaseFocus();
+            }
         }
 
         private void CacheServicesNodes()
@@ -118,6 +131,8 @@ public sealed partial class DebuggerOverlay : CanvasLayer
             _eventsListenersValue = GetEventsNode<Label>("Summary/ListenersCard/Content/Value");
             _eventsMatchStatus = GetEventsNode<Label>("MatchStatus");
             _eventsTree = GetEventsNode<Tree>("EventList");
+            _eventCaptureToggle = GetEventsNode<Button>("Capture/Toggle");
+            _eventCaptureStatus = GetEventsNode<Label>("Capture/Status");
             _eventsSelectionDetail = GetEventsNode<Label>("SelectionDetail");
             _eventsListenerSourcesStatus = GetEventsNode<Label>("ListenerSourcesStatus");
             _eventsListenerSourcesTree = GetEventsNode<Tree>("ListenerSources");
@@ -189,6 +204,52 @@ public sealed partial class DebuggerOverlay : CanvasLayer
             _eventsSearchQuery = text.Trim();
             if (IsInstanceValid(_eventsSearch))
                 _eventsSearch.ReleaseFocus();
+        }
+
+        private void OnEventCapturePressed()
+        {
+            if (!_overlay._expanded || _overlay._selectedPage is not { } page || !IsEvents(page))
+                return;
+            if (_eventCapture is { IsActive: true })
+                StopEventCapture();
+            else
+            {
+                _eventCapture = EventChannel.StartDebugCapture();
+                _eventsTree!.Columns = 3;
+                _eventsTree.SetColumnTitle(2, "发布 / 无回调 / 成功 / 失败");
+                _eventsTree.SetColumnCustomMinimumWidth(2, 158);
+                _eventsTree.SetColumnExpand(2, false);
+                _eventsSnapshotSignature = int.MinValue;
+            }
+            _overlay.RefreshDebugger(force: true);
+        }
+
+        public void StopEventCapture()
+        {
+            if (_eventCapture is { IsActive: true } capture)
+                EventChannel.StopDebugCapture(capture);
+        }
+
+        private void RefreshEventCapture()
+        {
+            if (_eventCapture is not { } capture)
+                return;
+            _eventCaptureToggle!.Text = capture.IsActive ? "停止采集" : "开始采集";
+            string state = capture.IsActive ? "采集中" : "已停止";
+            string status = $"{state} · {capture.Counts.Count}/{EventChannel.EventDebugCapture.MaxTypes} 类";
+            if (capture.OmittedPublications > 0)
+                status += $" · 省略 {capture.OmittedPublications} 次发布";
+            _eventCaptureStatus!.Text = status;
+            _eventCaptureStatus.TooltipText = status;
+            if (_renderedCapturePublications == capture.RecordedPublications)
+                return;
+            _renderedCapturePublications = capture.RecordedPublications;
+            foreach ((Type type, TreeItem row) in _eventCaptureRows)
+            {
+                EventChannel.EventDebugCounts counts = capture.Counts[type];
+                row.SetText(2, $"{counts.Publications} / {counts.WithoutCallbacks} / " +
+                    $"{counts.SuccessfulCallbacks} / {counts.FailedCallbacks}");
+            }
         }
 
         private void OnEventItemSelected()
@@ -292,11 +353,12 @@ public sealed partial class DebuggerOverlay : CanvasLayer
                 return;
             }
 
-            EventChannel.EventDebugEntry[] events = EventChannel.GetDebugSnapshot();
+            EventChannel.EventDebugEntry[] events = EventChannel.GetDebugSnapshot(_eventCapture);
             int listenerCount = 0;
             int matchingCount = 0;
             var signature = new HashCode();
             signature.Add(_eventsSearchQuery, StringComparer.OrdinalIgnoreCase);
+            signature.Add(_eventCapture?.Counts.Count);
             for (int i = 0; i < events.Length; i++)
             {
                 EventChannel.EventDebugEntry entry = events[i];
@@ -316,12 +378,15 @@ public sealed partial class DebuggerOverlay : CanvasLayer
             int snapshotSignature = signature.ToHashCode();
             if (_eventsSnapshotSignature == snapshotSignature)
             {
+                RefreshEventCapture();
                 RefreshEventListenerSources();
                 return;
             }
 
             _eventsSnapshotSignature = snapshotSignature;
             _eventsTree.Clear();
+            _eventCaptureRows.Clear();
+            _renderedCapturePublications = -1;
             TreeItem root = _eventsTree.CreateItem();
             bool restoredSelection = false;
             for (int index = 0; index < events.Length; index++)
@@ -337,6 +402,14 @@ public sealed partial class DebuggerOverlay : CanvasLayer
                 item.SetTextAlignment(1, HorizontalAlignment.Center);
                 item.SetTooltipText(0, eventTypeName);
                 item.SetMetadata(0, eventTypeName);
+                if (_eventCapture is { } capture)
+                {
+                    item.SetTextAlignment(2, HorizontalAlignment.Right);
+                    if (capture.Counts.ContainsKey(entry.EventType))
+                        _eventCaptureRows.Add(entry.EventType, item);
+                    else
+                        item.SetText(2, "—");
+                }
                 if (eventTypeName == _selectedEventTypeName)
                 {
                     item.Select(0);
@@ -349,6 +422,7 @@ public sealed partial class DebuggerOverlay : CanvasLayer
             _eventsSelectionDetail.Text = restoredSelection
                 ? _selectedEventTypeName
                 : "选择事件查看完整类型名";
+            RefreshEventCapture();
             RefreshEventListenerSources();
         }
 
@@ -368,7 +442,7 @@ public sealed partial class DebuggerOverlay : CanvasLayer
                 return;
             }
 
-            EventChannel.EventDebugEntry[] events = EventChannel.GetDebugSnapshot();
+            EventChannel.EventDebugEntry[] events = EventChannel.GetDebugSnapshot(_eventCapture);
             Type? selectedEventType = null;
             int totalListenerCount = 0;
             for (int index = 0; index < events.Length; index++)

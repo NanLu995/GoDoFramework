@@ -74,7 +74,7 @@ public sealed partial class PhantomCameraRig : CameraRig
 
 ## 生命周期、线程与性能
 
-- Rig 在 `_Ready()` 验证后端、写入停用优先级并注册，在 `_ExitTree()` 注销。
+- Rig 每次入树时验证后端、写入停用优先级并注册，退树时注销和清理后端引用。复用同一个 Rig 节点时，重入后的后端重新从停用优先级开始，业务可以再次显式激活。
 - 激活、停用和配置访问都必须发生在 Godot 主线程。
 - 适配器没有 `_Process()`，只在初始化和镜头切换时读写优先级，不增加每帧分配。
 - Phantom Camera 自身的跟随、阻尼、碰撞和渲染成本不由适配器隐藏。
@@ -84,6 +84,6 @@ public sealed partial class PhantomCameraRig : CameraRig
 2026-11-11，当前工作区使用 Godot 4.7.2、.NET 10 与 Phantom Camera `v0.11.0.4` 进行 Debug / Release 编译时，上游 `PhantomCameraHost.cs` 会产生 2 项空值分析和 2 项未使用字段警告。现有集成回归与 Demo3D 仍通过，GoDo 核心隔离构建为 0 warning；这只能证明当前调用路径可用，不表示第三方包装层已经达到零警告。不要在项目级全局压制这些警告，升级第三方版本时应优先复核上游是否已经修复。
 
 1. 确认第三方 Phantom Camera 已启用；GoDo Phantom 适配包不需要启用项。
-2. 运行 `Verification/Automated/PhantomCameraRigRegression.tscn`，确认 6/6 通过。
+2. 运行 `Verification/Automated/PhantomCameraRigRegression.tscn`，确认 7/7 通过，包括重入后重新初始化和激活。
 3. 实例化 Rig，设置跟随目标并通过 `ICameraService` 激活。
 4. 确认镜头跟随、鼠标绕转和 `SpringArm3D` 避障正常。

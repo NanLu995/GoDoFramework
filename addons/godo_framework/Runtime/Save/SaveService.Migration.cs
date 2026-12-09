@@ -21,10 +21,10 @@ public sealed partial class SaveService
             ValidateSlot(slot);
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(targetVersion);
             ArgumentNullException.ThrowIfNull(codec);
+            string primary = GetPaths(slot, SaveOperation.PrepareMigration).Primary;
 
             try
             {
-                string primary = GetPaths(slot).Primary;
                 byte[] source = ReadFile(primary);
                 ContainerData container = ReadContainer(source, primary);
                 if (container.DataVersion == targetVersion)
@@ -58,7 +58,7 @@ public sealed partial class SaveService
             ArgumentNullException.ThrowIfNull(prepared);
 
             SaveSlot slot = prepared.Slot;
-            SavePaths paths = GetPaths(slot);
+            SavePaths paths = GetPaths(slot, SaveOperation.CommitMigration);
             try
             {
                 if (!ReferenceEquals(prepared.Owner, _owner) || prepared.Payload is not { } payload)
@@ -88,7 +88,7 @@ public sealed partial class SaveService
         {
             VerifyAvailable();
             ValidateSlot(slot);
-            string backup = GetPaths(slot).MigrationBackup;
+            string backup = GetPaths(slot, SaveOperation.ReadMigrationBackup).MigrationBackup;
             if (!GodotFileAccess.FileExists(backup))
                 return null;
 
@@ -107,7 +107,7 @@ public sealed partial class SaveService
         {
             VerifyAvailable();
             ValidateSlot(slot);
-            SavePaths paths = GetPaths(slot);
+            SavePaths paths = GetPaths(slot, SaveOperation.RestoreMigrationBackup);
             try
             {
                 byte[] original = ReadFile(paths.MigrationBackup);

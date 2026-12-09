@@ -11,7 +11,13 @@
 
 ## 本地打包
 
-正式打包前先运行统一发布门禁。它按固定顺序复用现有的发布脚本单测、public API 兼容检查、DataTable 生成产物校验、Debug / Release 构建、Headless 回归、DataTable 导出过滤与 Windows ExportRelease、文档检查、发布包生成，以及核心 ZIP 的历史版本安装、数据兼容、替换升级与安全移除回归：
+正式打包前先运行统一发布门禁。它按固定顺序复用现有的发布脚本单测、public API 兼容检查、DataTable 生成产物校验、Debug / Release 构建、Headless 回归、DataTable 导出过滤与 Windows ExportRelease、文档检查、发布包生成，以及核心 ZIP 的历史版本安装、数据兼容、替换升级与安全移除回归。
+
+从新检出或无 `.godot` 缓存的副本验收时，先用对应版本的 Godot 编辑器导入项目，使按 UID 注册的 Autoload 能在 Headless 回归中解析。也可以在项目根目录完成无界面导入：
+
+```powershell
+& $env:GODOT_PATH --headless --editor --path . --import
+```
 
 ```powershell
 python Verification/release_gate.py --godot $env:GODOT_PATH

@@ -125,7 +125,7 @@ public sealed class NodePool<T> : IDisposable
     /// <returns>已加入 <paramref name="parent"/> 的可用节点。</returns>
     /// <exception cref="ArgumentException">父节点已经失效或进入删除队列。</exception>
     /// <exception cref="InvalidOperationException">不在 Godot 主线程调用，或节点激活失败。</exception>
-    /// <exception cref="ObjectDisposedException">Pool 已关闭。</exception>
+    /// <exception cref="ObjectDisposedException">Pool 已关闭，或在节点激活期间被关闭。</exception>
     public T Acquire(Node parent)
     {
         VerifyThreadAccess();
@@ -146,6 +146,7 @@ public sealed class NodePool<T> : IDisposable
                 throw new InvalidOperationException(
                     $"无法将池化节点 {typeof(T).Name} 添加到目标父节点 {parent.Name}。");
             }
+            ThrowIfDisposed();
         }
         catch
         {
@@ -154,8 +155,6 @@ public sealed class NodePool<T> : IDisposable
             throw;
         }
 
-        _activeNodes.Add(node);
-
         try
         {
             if (node is IPoolable poolable)
@@ -163,7 +162,6 @@ public sealed class NodePool<T> : IDisposable
         }
         catch (Exception exception)
         {
-            _activeNodes.Remove(node);
             DetachFromParent(node);
             FreeNode(node);
 
@@ -172,9 +170,14 @@ public sealed class NodePool<T> : IDisposable
                 exception);
         }
 
+        if (_disposed)
+        {
+            ForceFreeActiveNode(node);
+            ThrowIfDisposed();
+        }
+
         if (!GodotObject.IsInstanceValid(node) || node.IsQueuedForDeletion())
         {
-            _activeNodes.Remove(node);
             if (GodotObject.IsInstanceValid(node))
                 DetachFromParent(node);
 
@@ -182,6 +185,7 @@ public sealed class NodePool<T> : IDisposable
                 $"池化节点 {typeof(T).Name} 在 OnAcquire 后已失效或进入删除队列。");
         }
 
+        _activeNodes.Add(node);
 #if DEBUG
         _debugActiveNodes.Add(
             node,
@@ -197,7 +201,7 @@ public sealed class NodePool<T> : IDisposable
     /// 释放一个由本池激活的节点，使其进入空闲区或销毁。
     /// </summary>
     /// <param name="node">由本池 <see cref="Acquire"/> 且尚未成功释放的活动节点。</param>
-    /// <returns>成功释放返回 true；节点不属于本池或已经释放时返回 false。</returns>
+    /// <returns>成功释放返回 true；节点尚在激活、不属于本池或已经释放时返回 false。</returns>
     /// <exception cref="ArgumentNullException"><paramref name="node"/> 为 <see langword="null"/>。</exception>
     /// <exception cref="InvalidOperationException">不在 Godot 主线程调用，或节点的 <see cref="IPoolable.OnRelease"/> 回调失败。</exception>
     /// <exception cref="ObjectDisposedException">Pool 已关闭。</exception>
@@ -329,7 +333,7 @@ public sealed class NodePool<T> : IDisposable
         if (!GodotObject.IsInstanceValid(node) || node.IsQueuedForDeletion())
             return;
 
-        if (_idleNodes.Count < _idleCapacity)
+        if (!_disposed && _idleNodes.Count < _idleCapacity)
             _idleNodes.Push(node);
         else
             FreeNode(node);

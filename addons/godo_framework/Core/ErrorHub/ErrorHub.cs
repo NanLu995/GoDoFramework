@@ -14,6 +14,7 @@ namespace GoDo;
 /// GoDoRuntime 初始化后，主线程报告同步分发，后台线程报告先进入有界队列并在后续主线程帧分发。
 /// 初始化前不会执行线程切换，调用方不得从后台线程上报。
 /// </para>
+/// <para>关闭时排空已入队报告。关闭后直到下次启动，新的 Fatal 会写到标准错误流，其他报告会丢弃。</para>
 /// <example>
 /// <code>
 /// // 框架模块内部使用
@@ -69,6 +70,7 @@ public static class ErrorHub
     /// 与上报器自身是否重写 <see cref="object.Equals(object)"/> 无关。
     /// </summary>
     /// <param name="reporter">实现 <see cref="IErrorReporter"/> 的上报器；为 <see langword="null"/> 时忽略。</param>
+    /// <exception cref="InvalidOperationException">ErrorHub 已进入关闭流程，且下一个 Runtime 尚未启动。</exception>
     public static void AddReporter(IErrorReporter reporter) => Default.AddReporter(reporter);
 
     /// <summary>
@@ -124,6 +126,8 @@ public static class ErrorHub
     /// <param name="context">可选的操作、资源或节点上下文。</param>
     public static void Fatal(Exception exception, string module, string? context = null) =>
         Default.Fatal(exception, module, context);
+
+    internal static void Initialize() => Default.Initialize();
 
     internal static void FlushPending() => Default.FlushPending();
 

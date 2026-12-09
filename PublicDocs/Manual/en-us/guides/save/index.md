@@ -1,11 +1,13 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/save/index.md
-translation_source_hash: sha256:7412de1d8460cad00694a04df5c71bdf7aef264b74037d477c2ac1c76b739b50
+translation_source_hash: sha256:8bee6115c9271460413370c764544770f3e2ad1ade903232991be3022ef874a6
 ---
 
 # Save: persist game progress
 
 `SaveService` manages local slots, codecs, corruption recovery, and load results. Use it for versioned game progress; use Settings for player preferences. Define stable `SaveSlot` values and let project codecs own payload format and migration.
+
+Keep the original capitalization of an existing slot. For example, use `Player-01` to load, save, or delete a slot created as `Player-01`. If `player-01` resolves to the same file, the service throws `SaveException` and reports the existing spelling. This also protects slots that only have a backup left.
 
 Distinguish no save, backup recovery, and real failure. Do not write synchronously on a hot path, and do not treat local integrity checks as encryption or anti-tamper protection.
 

@@ -13,4 +13,7 @@ public enum StateChangeResult
 
     /// <summary>目标与当前状态是同一实例，因此没有调用任何生命周期回调。</summary>
     IgnoredSameState,
+
+    /// <summary>当前状态到目标实例的切换被准入条件拒绝，当前状态与生命周期保持原样。</summary>
+    Rejected,
 }

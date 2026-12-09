@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/node-pool/index.md
-translation_source_hash: sha256:23b97d92867776afd7a0518697c64b3527593537794c7a4fc085556a9e9a8903
+translation_source_hash: sha256:022d2f953eb38bc4eafa9b03864a8fe3c1bcba80c2d53f33a15a6a4204b660d7
 ---
 
 # Reuse High-Frequency Objects with NodePool
@@ -94,6 +94,8 @@ projectile.Launch(direction * speed);
 ```
 
 `Acquire()` adds the Node to its parent before calling `OnAcquire()`, so that callback may safely access tree and parent-related state. The parent must be a valid Godot Node that is not queued for deletion.
+
+Wait for `Acquire()` to return successfully before releasing the Node. Releasing it inside its own `OnAcquire()` callback returns `false`. If initialization cannot complete, throw an exception so the Pool can clean up the Node.
 
 Keep generic reset work in `OnAcquire()` and pass this launch's parameters through an explicit method. The Pool should not understand gameplay concepts such as speed, damage, or faction.
 

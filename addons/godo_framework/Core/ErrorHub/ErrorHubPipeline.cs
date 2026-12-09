@@ -15,8 +15,9 @@ internal sealed class ErrorHubPipeline
     // ── 内部状态 ──────────────────────────────────────────────────────────────
 
     private readonly List<IErrorReporter> _reporters = new(2);
-    private readonly object _reportersLock = new();
+    private readonly object _gate = new();
     private readonly ConcurrentQueue<ErrorReport> _pendingReports = new();
+    private volatile PipelineState _state;
     private int _pendingReportCount;
     private int _droppedReportCount;
 #if DEBUG
@@ -30,6 +31,8 @@ internal sealed class ErrorHubPipeline
 #endif
 
     internal int PendingReportCount => Volatile.Read(ref _pendingReportCount);
+
+    private enum PipelineState { BeforeRuntime, Running, Closed }
 
     // 错误处理链自身再次报错时必须走降级输出，不能递归进入 Reporter/OnError。
     [ThreadStatic]
@@ -60,8 +63,11 @@ internal sealed class ErrorHubPipeline
     {
         if (reporter == null) return;
 
-        lock (_reportersLock)
+        lock (_gate)
         {
+            if (_state == PipelineState.Closed)
+                throw new InvalidOperationException("ErrorHub 已关闭，请等待 GoDoRuntime 重新启动后注册 Reporter。");
+
             // 显式引用比较，避免自定义 Equals 导致"按配置相同"误判为重复
             for (int i = 0; i < _reporters.Count; i++)
             {
@@ -80,7 +86,7 @@ internal sealed class ErrorHubPipeline
     {
         if (reporter == null) return;
 
-        lock (_reportersLock)
+        lock (_gate)
         {
             for (int i = 0; i < _reporters.Count; i++)
             {
@@ -158,6 +164,13 @@ internal sealed class ErrorHubPipeline
 
     // ── 内部实现 ──────────────────────────────────────────────────────────────
 
+    internal void Initialize()
+    {
+        MainThreadGuard.VerifyAccess();
+        lock (_gate)
+            _state = PipelineState.Running;
+    }
+
     /// <summary>在 Godot 主线程分发后台线程排队的报告。</summary>
     internal void FlushPending()
     {
@@ -192,12 +205,24 @@ internal sealed class ErrorHubPipeline
         if (MainThreadGuard.IsInitialized)
             MainThreadGuard.VerifyAccess();
 
-        while (!_pendingReports.IsEmpty)
+        lock (_gate)
+        {
+            if (_state == PipelineState.Closed)
+                return;
+
+            _state = PipelineState.Closed;
+        }
+
+        // 关闭与入队共用同一把锁，排空时不会再有新的报告进入。
+        do
+        {
             FlushPending();
+        }
+        while (!_pendingReports.IsEmpty);
         OnError = null;
 
         IErrorReporter[] reporters;
-        lock (_reportersLock)
+        lock (_gate)
         {
             reporters = _reporters.ToArray();
             _reporters.Clear();
@@ -218,37 +243,46 @@ internal sealed class ErrorHubPipeline
                     $"[GoDo.ErrorHub] Reporter [{reporters[i].GetType().Name}] Dispose 失败: {exception}");
             }
         }
-
-        while (_pendingReports.TryDequeue(out _)) { }
-        Volatile.Write(ref _pendingReportCount, 0);
-        Volatile.Write(ref _droppedReportCount, 0);
     }
 
     private void Submit(in ErrorReport report)
     {
-        if (MainThreadGuard.IsInitialized && !MainThreadGuard.IsMainThread)
+        PipelineState state = _state;
+        if (state == PipelineState.Closed)
         {
-            int pendingCount = Interlocked.Increment(ref _pendingReportCount);
-            if (pendingCount > MaxPendingReports)
-            {
-                Interlocked.Decrement(ref _pendingReportCount);
-                Interlocked.Increment(ref _droppedReportCount);
-
-                if (report.Level == ErrorLevel.Fatal)
-                    Console.Error.WriteLine(
-                        $"[GoDo.ErrorHub] 队列已满，Fatal 报告未入队: {FormatFallbackReport(in report)}");
-                return;
-            }
-
-            _pendingReports.Enqueue(report);
-
-            // 进程终止阶段可能没有下一帧可供 FlushPending，至少保留同步降级输出。
             if (report.Level == ErrorLevel.Fatal)
                 Console.Error.WriteLine($"[GoDo.ErrorHub] {FormatFallbackReport(in report)}");
             return;
         }
 
-        Dispatch(in report);
+        if (MainThreadGuard.IsMainThread || (state == PipelineState.BeforeRuntime && !MainThreadGuard.IsInitialized))
+        {
+            Dispatch(in report);
+            return;
+        }
+
+        bool queueFull = false;
+        lock (_gate)
+        {
+            if (_state != PipelineState.Closed)
+            {
+                queueFull = PendingReportCount >= MaxPendingReports;
+                if (queueFull)
+                    Interlocked.Increment(ref _droppedReportCount);
+                else
+                {
+                    Interlocked.Increment(ref _pendingReportCount);
+                    _pendingReports.Enqueue(report);
+                }
+            }
+        }
+
+        // 进程终止阶段可能没有下一帧，Fatal 始终保留同步降级输出。
+        if (report.Level == ErrorLevel.Fatal)
+        {
+            string prefix = queueFull ? "队列已满，Fatal 报告未入队: " : string.Empty;
+            Console.Error.WriteLine($"[GoDo.ErrorHub] {prefix}{FormatFallbackReport(in report)}");
+        }
     }
 
     private static ErrorReport BuildReport(
@@ -316,7 +350,7 @@ internal sealed class ErrorHubPipeline
 
             // 3. 在锁内取快照，在锁外逐个调用 Reporter。
             IErrorReporter[] reportersSnapshot;
-            lock (_reportersLock)
+            lock (_gate)
             {
                 if (_reporters.Count == 0)
                     return;

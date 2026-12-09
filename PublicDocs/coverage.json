@@ -13,6 +13,17 @@
       "api_reference_status": "verified",
       "reviewed_contract_hash": "sha256:71de7125242e317933098e4eb59d61d30ddc087a825e8e7f28d28894c48f75e5"
     },
+    "runtime-bootstrap": {
+      "contract": "addons/godo_framework/Bootstrap/USAGE.md",
+      "status": "documented",
+      "reason": "首个游戏流程教程覆盖等待框架就绪、进入业务流程、主动停止和异常处理。服务指南覆盖启动接口冲突、后台结果回到主线程，以及排队取消和关闭语义。",
+      "manual_pages": [
+        "getting-started/first-procedure.md",
+        "guides/services-and-events/index.md"
+      ],
+      "api_reference_status": "verified",
+      "reviewed_contract_hash": "sha256:2d30e1273f6bf061eb8e6fe435c0743bd99acd094238736e73adb8d67ad20893"
+    },
     "error-hub": {
       "contract": "addons/godo_framework/Core/ErrorHub/USAGE.md",
       "status": "documented",
@@ -21,12 +32,12 @@
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:b98892200aa9c95dd776267e07b0f0e64c8e0cd3e5cb7164fa39ca944bc78902"
+      "reviewed_contract_hash": "sha256:a6dea9686a426280392c33bc2e5d166fd35decfb49095885075e84093ea22cb7"
     },
     "event-channel": {
       "contract": "addons/godo_framework/Core/EventChannel/USAGE.md",
       "status": "documented",
-      "reason": "教程和功能指南已覆盖业务事件、Signal/Service 选择、同步派发、Node Bind、EventScope、优先级、Once、重入边界，以及 Debugger 有界监听来源和生命周期移除；仍等待复杂嵌套派发专项指南。",
+      "reason": "教程和功能指南已覆盖业务事件、Signal/Service 选择、同步派发、主线程误用诊断、Node Bind、EventScope、优先级、Once、重入边界及 Debugger 有界监听来源和发布采集。",
       "manual_pages": [
         "getting-started/switch-procedures.md",
         "getting-started/localize-game-text.md",
@@ -34,7 +45,17 @@
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:c7d15d748ae40e7c2383f65571f25d4bcfa924d280bc3832fc7062186d7b81db"
+      "reviewed_contract_hash": "sha256:32ad577966449d340d61a7f0e914d3b863fce28e61f8d039064394b5caa2c993"
+    },
+    "observable-value": {
+      "contract": "addons/godo_framework/Core/ObservableValue/USAGE.md",
+      "status": "documented",
+      "reason": "功能指南说明局部状态所有权、视图晚打开时的当前值回放和退树释放。",
+      "manual_pages": [
+        "guides/services-and-events/index.md"
+      ],
+      "api_reference_status": "verified",
+      "reviewed_contract_hash": "sha256:f276034a09a294f0c6a3a64e10da966b2c359746facd42f610588771e668cf1b"
     },
     "log-hub": {
       "contract": "addons/godo_framework/Core/LogHub/USAGE.md",
@@ -44,64 +65,64 @@
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:2e546db0098dd93f9ec11ac02f8b3a6dec1d1847ffd687067a17acd8ebb9d22d"
+      "reviewed_contract_hash": "sha256:52730c2859c2608f99ea02125c977b54c05cd613d39cc117a5f265226350dc7c"
     },
     "services": {
       "contract": "addons/godo_framework/Core/Services/USAGE.md",
       "status": "documented",
-      "reason": "任务指南已覆盖业务侧获取必需/可选服务、自定义长期服务注册与同实例注销、失败语义、所有权与主线程边界，并与 Signal、EventChannel 的适用场景区分。",
+      "reason": "任务指南已覆盖业务侧获取必需和可选服务、自定义长期服务注册与同实例注销、内置接口的启动冲突、失败语义、所有权与主线程边界。",
       "manual_pages": [
         "guides/services-and-events/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:da48e586814585f4fcc98c885afe5ee7c1a43942bb55806d5701116ac0bd79c0"
+      "reviewed_contract_hash": "sha256:a6de9e130a0d52b0892c799753f97fb037d8def5d6be379cd3c680e3eec42ec1"
     },
     "debugger": {
       "contract": "addons/godo_framework/Debugger/USAGE.md",
       "status": "documented",
-      "reason": "功能指南已覆盖自动加载、只读与 Release 边界、折叠入口的鼠标/触摸拖动、边缘展开避让与运行内布局恢复、System、Performance、各运行时模块、Input 的 Context Lease 所有权、Router Scope、完整 Action 状态与门禁、Scheduler 有界活动任务与结束原因、Resources 唯一加载操作的存活时间、Scene 与 Procedure 当前切换耗时、Audio BGM 与 DataTable 活动请求存活时间、Pool 有界活动租借与挂载位置、Events 有界监听来源、UI 有界异步请求来源与移除时机、可选 Friflo ECS 有界诊断、独立顶层运行链路、Services、Console、降级状态和单页失败恢复；仍等待目标平台显示与各页面的深度排障示例。",
+      "reason": "功能指南已覆盖自动加载、只读与 Release 边界、折叠入口的鼠标/触摸拖动、边缘展开避让与运行内布局恢复、System、Performance、各运行时模块、Input 的 Context Lease 所有权、Router Scope、完整 Action 状态与门禁、Scheduler 有界活动任务与结束原因、Resources 唯一加载操作的存活时间、Scene 与 Procedure 当前切换耗时、Audio BGM 与 DataTable 活动请求存活时间、Pool 有界活动租借与挂载位置、Events 有界监听来源与发布采集、UI 有界异步请求来源与移除时机、可选 Friflo ECS 有界诊断、独立顶层运行链路、Services、Console、降级状态和单页失败恢复。目标平台显示与各页面的深度排障示例仍待补充。",
       "manual_pages": [
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:f513f4cd36f2918280d6d6a28ffc6dfd31318b0181f0c0cb8222cdbe63c36357"
+      "reviewed_contract_hash": "sha256:c04823462bb57845a193207fca46fbb711df58aa68e05610d1e8d71a88b6c80e"
     },
     "guide-input": {
       "contract": "addons/godo_framework/Integrations/GuideInput/USAGE.md",
       "status": "documented",
-      "reason": "功能指南已覆盖 GUIDE 0.14.0 与 GUIDE-CSharp 0.5.7--0.14.0 的固定标签安装检查、Profile、Installer、六信号状态与同窗迁移转换、显式 Process Priority、运行时重绑定、冲突处理、提示 UI、持久化、AOT 验证边界和常见排错；其他平台验收仍需在目标游戏中执行。",
+      "reason": "功能指南已覆盖 GUIDE 0.14.0 与 GUIDE-CSharp 0.5.7--0.14.0 的固定标签安装检查、Profile、Installer、六信号状态与同窗迁移转换、显式 Process Priority、运行时重绑定、双槽位交换、冲突处理、提示 UI、持久化、AOT 验证边界和常见排错；其他平台验收仍需在目标游戏中执行。",
       "manual_pages": [
         "guides/input/index.md",
         "guides/input-rebinding/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:ab675b46f8abf9c2f73c81b906fe756d8676eabc8bb416f2a5b06cdc3d7220ef"
+      "reviewed_contract_hash": "sha256:7256f456c0673a511ae563c90740861b27ae1f82640b1b58f18b113d61e5fac3"
     },
     "friflo-ecs": {
       "contract": "addons/godo_framework/Integrations/FrifloEcs/USAGE.md",
       "status": "documented",
-      "reason": "集成概览和上手教程已覆盖适用与非适用场景、独立发布包、手工 NuGet 安装、普通单项目确认安装与非覆盖备份、复杂项目只读边界、组件与 System、场景级 World 所有权、显式启动、暂停恢复、退出清理、Demo3D MultiMesh 可视同步、GoDo Debugger 有界只读诊断、Friflo.EcGui 取舍、常见误用和后端替换边界；技术契约补充完整生命周期、线程、失败语义与规模基准。",
+      "reason": "集成概览和上手教程已覆盖适用与非适用场景、独立发布包、手工 NuGet 安装、普通单项目确认安装与非覆盖备份、复杂项目只读边界、组件与 System、场景级 World 所有权、显式启动、暂停恢复、更新故障停机与 World 重建、退出清理、Demo3D MultiMesh 可视同步、GoDo Debugger 有界只读诊断、Friflo.EcGui 取舍、常见误用和后端替换边界；技术契约补充完整生命周期、线程、失败语义与规模基准。",
       "manual_pages": [
         "integrations/index.md",
         "guides/friflo-ecs/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:89514924ce1da927eecb4f40dc03c2248681adc6b20d053c01f7cbc41852de30"
+      "reviewed_contract_hash": "sha256:6fd150895212133b13d02ff182de32f359f7f203c40cbad3b92ac91341e65895"
     },
     "phantom-camera": {
       "contract": "addons/godo_framework/Integrations/PhantomCamera/USAGE.md",
       "status": "documented",
-      "reason": "功能指南已覆盖 GitHub v0.11.0.4 固定来源、plugin.cfg 精确版本检查、许可证保留、实际菜单入口、安装检查与启用结果、第三人称预设、优先级映射、切换恢复、自定义 Rig 与常见排错；鼠标环绕属于游戏业务，真实镜头场景仍需项目验收。",
+      "reason": "功能指南已覆盖 GitHub v0.11.0.4 固定来源、plugin.cfg 精确版本检查、许可证保留、实际菜单入口、安装检查与启用结果、第三人称预设、优先级映射、重入时后端初始化、切换恢复、自定义 Rig 与常见排错；鼠标环绕属于游戏业务，真实镜头场景仍需项目验收。",
       "manual_pages": [
         "guides/camera/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:39c8a65891fc123f0163de8dc8eb892a88e931413b0207339f704fdae339cb68"
+      "reviewed_contract_hash": "sha256:aef7cb6243d39e2cbf95eb8b612b436680b5b07121ed640fd889e57d0037756e"
     },
     "audio": {
       "contract": "addons/godo_framework/Runtime/Audio/USAGE.md",
       "status": "documented",
-      "reason": "教程和功能指南已覆盖立即切换 BGM、可取消等功率 Crossfade、淡出到静音、过渡请求 latest-request-wins、结构化播放状态、活动 BGM 请求存活时间、暂停恢复、加载取消、按钮 SFX、资源准备、非空间/3D Voice 独立预热、逐次音量/音高、静态世界坐标、Node3D 跟随及独立硬预算、固定物理帧与空闲停更、目标失效、最大距离与衰减、结构化准入结果、独立 Handle、同资源限制、优先级抢占、并发容量、循环音效边界、分组音量、设置持久化、非关键失败和 Debugger 只读诊断；仍等待多轨混音、播放列表与 AudioStreamPlayer2D 能力。",
+      "reason": "教程和功能指南已覆盖立即切换 BGM、可取消等功率 Crossfade、淡出到静音、过渡请求 latest-request-wins、结构化播放状态、活动 BGM 请求存活时间、暂停恢复、加载取消、按钮 SFX、资源准备、非空间/3D Voice 独立预热、逐次音量/音高、静态世界坐标、Node3D 跟随及独立硬预算、固定物理帧与空闲停更、目标失效、最大距离与衰减、结构化准入结果、独立 Handle、同资源限制、优先级抢占、并发容量、循环音效边界、非空间 SFX 节点退出清理、分组音量、设置持久化、非关键失败和 Debugger 只读诊断；仍等待多轨混音、播放列表与 AudioStreamPlayer2D 能力。",
       "manual_pages": [
         "getting-started/add-audio.md",
         "getting-started/save-progress-and-settings.md",
@@ -109,50 +130,50 @@
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:abb28b791fcd0fe7aaedc34635f70fbe4e18d5d1e1caf2c4286bc194a84669cc"
+      "reviewed_contract_hash": "sha256:d007cf8c52b76b596b7ccb297d39b31b2e08b9bf239af0b2b2ccbf4f5af58a6c"
     },
     "camera": {
       "contract": "addons/godo_framework/Runtime/Camera/USAGE.md",
       "status": "documented",
-      "reason": "功能指南已覆盖语义 ID、Rig 注册、Procedure 切换、恢复历史、场景替换、失败原子性和自定义后端适配器；多视口输出不属于当前服务范围。",
+      "reason": "功能指南已覆盖语义 ID、Rig 注册与重入、Procedure 切换、恢复历史、场景替换、失败原子性和自定义后端适配器；多视口输出不属于当前服务范围。",
       "manual_pages": [
         "guides/camera/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:b70bddbab2691321a440f79fe589b68a8f823e4468eeceda94b624cdcb524cbc"
+      "reviewed_contract_hash": "sha256:7b9fcd97f3f7463823c2042b9b210f947916aef09c53641fe66858d969b4000e"
     },
     "config": {
       "contract": "addons/godo_framework/Runtime/Config/USAGE.md",
       "status": "documented",
-      "reason": "功能指南已覆盖 Resource 类型设计、Validate 规则、Inspector 资产、加载失败边界、ConfigTable 索引、只读持有和无热重载约束；仍等待大型配置拆分、数据迁移和内容团队工作流指南。",
+      "reason": "功能指南已覆盖 Resource 类型设计、Validate 规则、Inspector 资产、加载失败边界、ConfigTable 索引、只读持有和开发期手动候选；仍等待大型配置拆分、数据迁移和内容团队工作流指南。",
       "manual_pages": [
         "guides/configuration/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:6fc45b0510c31000926bf79936dc9300e0496c1872a7e1698086d0b3025377da"
+      "reviewed_contract_hash": "sha256:3063f2c1f343b2ca69461b2ea7e9f168d0401066ae155414c2d3b8d6384fafdf"
     },
     "input": {
       "contract": "addons/godo_framework/Runtime/Input/USAGE.md",
       "status": "documented",
-      "reason": "功能指南已覆盖语义 Action 完整状态与同窗迁移、连续 Frame、Context Lease 与旧 API 迁移、优先离散 Router、重触发门禁、GoDoRuntime 内部更新顺序与业务 process_priority 边界、设备提示、运行时重绑定、持久化、能力检测、失败原子性、零分配基准和 Debugger 只读诊断。",
+      "reason": "功能指南已覆盖语义 Action 完整状态与同窗迁移、连续 Frame、Context Lease 与旧 API 迁移、优先离散 Router、重触发门禁、GoDoRuntime 更新顺序、设备提示、运行时重绑定、可选双槽位交换的预览与确认、持久化、能力检测、失败原子性、零分配基准和 Debugger 只读诊断。",
       "manual_pages": [
         "guides/input/index.md",
         "guides/input-rebinding/index.md",
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:a12fbfca4c395296efdb7666b5d95fec338e7314b80f19621dbfbffe57a27452"
+      "reviewed_contract_hash": "sha256:869a9e38403c6452a13e755be6d3d9b2a6f4615d188620381b3f3a77617c0750"
     },
     "localization": {
       "contract": "addons/godo_framework/Runtime/Localization/USAGE.md",
       "status": "documented",
-      "reason": "教程和功能指南已覆盖 PO 注册、语义键、自动与动态翻译、复数、语言切换、持久化、字体 fallback、RTL、伪本地化和发布检查；仍等待动态语言包未来能力及多平台人工验收。",
+      "reason": "教程和功能指南已覆盖 PO 注册、语义键、自动与动态翻译、复数、按玩家语言格式化动态文本、语言切换、持久化、字体 fallback、RTL、伪本地化和发布检查；仍等待动态语言包未来能力及多平台人工验收。",
       "manual_pages": [
         "getting-started/localize-game-text.md",
         "guides/save-settings-localization/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:0f01e0b0454685fe521af201f2e7ff06c5c30e8e200b3f1f4b8805435ff8b948"
+      "reviewed_contract_hash": "sha256:afa4056c9db9a508a690e376d269828453b0f1b2a669e52140972d0b571c6da1"
     },
     "pool": {
       "contract": "addons/godo_framework/Runtime/Pool/USAGE.md",
@@ -162,12 +183,12 @@
         "guides/node-pool/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:dd6de470daeffd8a5f0c7918ae7cb393e94b9acebdce0e62a6e4bfb1573b4329"
+      "reviewed_contract_hash": "sha256:091557492222ba90b79a0d9a9e41498544e58c1af744185c13dbeba03bac540e"
     },
     "procedure": {
       "contract": "addons/godo_framework/Runtime/Procedure/USAGE.md",
       "status": "documented",
-      "reason": "教程和功能指南已覆盖首次进入、请求切换、业务数据传递、并发拒绝、进入/退出失败状态、显式恢复、取消、关闭失败诊断、Debugger 当前切换耗时和场景/UI/音频/Input 协调；仍等待流程栈等未来复杂状态能力。",
+      "reason": "教程和功能指南已覆盖首次进入、请求切换、业务数据传递、并发拒绝、连续切换上限、进入/退出失败状态、显式恢复、取消、关闭失败诊断、Debugger 当前切换耗时和场景/UI/音频/Input 协调；仍等待流程栈等未来复杂状态能力。",
       "manual_pages": [
         "getting-started/first-procedure.md",
         "getting-started/first-scene.md",
@@ -181,44 +202,46 @@
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:7df08b74b2950a11155592f71a0c134c765f5450a1b97ad687ab780f6c3658df"
+      "reviewed_contract_hash": "sha256:711e3c328753df658f67a5de862f5f191d77f9e96aaa0308497a9c3b2c972d17"
     },
     "state-machine": {
       "contract": "addons/godo_framework/Runtime/StateMachine/USAGE.md",
       "status": "reference-only",
-      "reason": "该模块是由业务代码直接组合或继承的纯 C# 基础契约，当前使用路径、失败语义、线程、生命周期与适用边界已由模块 USAGE 和 API Reference 完整表达；尚无需要独立用户教程承载的 Godot 编辑器或项目工作流。",
+      "reason": "该模块由业务代码直接组合或继承。同步迁移准入通过重写 CanTransition 接入，API Reference 和模块 USAGE 说明拒绝结果、FIFO、异常与生命周期；没有额外的编辑器或项目配置步骤。",
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:a548bd0910f8b74870b1859a5689644cea21d19aaae3bb70565a27a373ff6d9c"
+      "reviewed_contract_hash": "sha256:e525e967aad25edbe4f85a893b4707c7e727d22286a13d6a8bb2e8df25ad34d2"
     },
     "resources": {
       "contract": "addons/godo_framework/Runtime/Resources/USAGE.md",
       "status": "documented",
-      "reason": "教程和功能指南已覆盖 ResourceKey 路径/UID、资源清单编辑与合并、同步和异步加载、进度、并发冲突、完成发布顺序、唯一异步操作的 Debug 存活时间、Godot 缓存及关闭行为；仍等待远程内容与高级缓存未来扩展。",
+      "reason": "教程和功能指南已覆盖 ResourceKey 路径/UID、资源清单编辑与合并、同步和异步加载、进度、并发冲突、完成发布顺序、唯一异步操作的 Debug 存活时间、Godot 缓存、Config 候选重读及关闭行为；仍等待远程内容与高级缓存未来扩展。",
       "manual_pages": [
         "getting-started/first-scene.md",
         "getting-started/first-ui.md",
         "getting-started/switch-procedures.md",
         "getting-started/add-audio.md",
-        "guides/resources-and-scenes/index.md"
+        "guides/resources-and-scenes/index.md",
+        "guides/configuration/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:30d8d23a8876279bbc3c37f97f94a3e1fb0d45fe8c173178466249ed4188502d"
+      "reviewed_contract_hash": "sha256:3c8de75b845f81400588efb087337312a53f745bbd250cdeb4b0f9ee40607b11"
     },
     "save": {
       "contract": "addons/godo_framework/Runtime/Save/USAGE.md",
       "status": "documented",
-      "reason": "教程和功能指南已覆盖业务 Codec、迁移预演与确认、过期重试、专用迁移备份与恢复、稳定槽位、多槽位 UI、NotFound、删除、普通备份恢复、损坏策略、里程碑保存和 Payload 边界；仍等待云存档与加密未来扩展。",
+      "reason": "教程和功能指南已覆盖业务 Codec、迁移预演与确认、过期重试、专用迁移备份与恢复、稳定槽位、大小写别名拒绝、多槽位 UI、NotFound、删除、普通备份恢复、损坏策略、里程碑保存和 Payload 边界；仍等待云存档与加密未来扩展。",
       "manual_pages": [
+        "guides/save/index.md",
         "getting-started/save-progress-and-settings.md",
         "guides/save-settings-localization/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:c041ea404ea78884b3fdd87b520de9fa49e2247c5d63382ba3235a3a8bea5cec"
+      "reviewed_contract_hash": "sha256:785a24025d129f382f1b97669c6002d428cfeb5b20dbc7c73dac58c748cb6e02"
     },
     "scene": {
       "contract": "addons/godo_framework/Runtime/Scene/USAGE.md",
       "status": "documented",
-      "reason": "教程和功能指南已覆盖基本切换、进度 UI、并发拒绝、失败保留、调用方取消与生命周期取消的差异、提交边界、旧场景释放约束，以及 Debugger 当前切换耗时；仍等待过渡动画与统一错误场景未来能力。",
+      "reason": "教程和功能指南已覆盖基本切换、进度 UI、并发拒绝、失败保留、调用方取消与生命周期取消的差异、挂载后的取消与目标有效性检查、提交边界、旧场景释放约束，以及 Debugger 当前切换耗时；仍等待过渡动画与统一错误场景未来能力。",
       "manual_pages": [
         "getting-started/first-scene.md",
         "getting-started/switch-procedures.md",
@@ -226,22 +249,32 @@
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:04a9a1f20ea2b5b429b41ae7daf40058290fb2f3abe5284c754d573e6ac104a8"
+      "reviewed_contract_hash": "sha256:29fc50eecb7623f10af8bd7bd606d20c3aa1dd96d32e4fbd8e0a8e47391c937b"
+    },
+    "pause": {
+      "contract": "addons/godo_framework/Runtime/Pause/USAGE.md",
+      "status": "documented",
+      "reason": "功能指南覆盖显式安装、全局暂停令牌、Owner 与流程清理、原状态恢复和暂停期间的输入与时钟。",
+      "manual_pages": [
+        "guides/pause/index.md"
+      ],
+      "api_reference_status": "verified",
+      "reviewed_contract_hash": "sha256:6515db8006228f891e37ddc6399f4846170d1933884797f4a04fa177d108459a"
     },
     "scheduler": {
       "contract": "addons/godo_framework/Runtime/Scheduler/USAGE.md",
       "status": "documented",
-      "reason": "功能指南已覆盖三种时钟、Process/Physics、Owner 生命周期、重复周期合并、取消暂停、DelayAsync，以及 Debugger 中有界的活动任务身份、存活时间与结束原因排查；仍等待确定性系统选型与跨平台长期计时验收指南。",
+      "reason": "功能指南已覆盖三种时钟、Process/Physics、Owner 生命周期、重复周期合并、取消暂停、DelayAsync、事件超时等待与取消，以及 Debugger 中有界的活动任务身份、存活时间与结束原因排查；仍等待确定性系统选型与跨平台长期计时验收指南。",
       "manual_pages": [
         "guides/scheduler/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:1fdaa54165c7d424c77f02d291a21fca8917313bcc225f512ac7a52445301dd2"
+      "reviewed_contract_hash": "sha256:5b857d0cdb3ec0d939182761079899368de6b35792bffb68a1d0bf1074980f67"
     },
     "settings": {
       "contract": "addons/godo_framework/Runtime/Settings/USAGE.md",
       "status": "documented",
-      "reason": "教程和功能指南已覆盖音量与语言加载、即时应用、显式保存、默认恢复、窗口、分辨率、VSync、能力检测、业务设置模块注册、独立槽位、失败策略和移动端边界；仍等待真实 Android/iOS 及真实业务模块验收。",
+      "reason": "教程和功能指南已覆盖音量与语言加载、即时应用、显式保存、默认恢复、窗口、分辨率、VSync、能力检测、Windows 显示试用与确认回退、业务设置模块注册、独立槽位、失败策略和移动端边界；仍等待真实 Android/iOS 及真实业务模块验收。",
       "manual_pages": [
         "getting-started/save-progress-and-settings.md",
         "getting-started/localize-game-text.md",
@@ -249,12 +282,12 @@
         "guides/save-settings-localization/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:160a72c0dcc3872e94a961ae2c3825bceab7a09fef39d548abedbef038bb6fc7"
+      "reviewed_contract_hash": "sha256:e6c92b28d7a87eb6e2d053dc30a2b67f88d59a1844dfa246ced6be302a382176"
     },
     "ui": {
       "contract": "addons/godo_framework/Runtime/UI/USAGE.md",
       "status": "documented",
-      "reason": "教程和功能指南已覆盖 Inspector UiConfig/UiId、四层显示、同步/异步打开与取消、查询和批量关闭、CloseTo、焦点恢复、可选实例复用、外部释放恢复、输入边界、失败原子性、场景清理，以及 Debugger 有界请求来源与存活时间；仍等待动画、数据绑定和真实大型 UI 内存预算。",
+      "reason": "教程和功能指南已覆盖 Inspector UiConfig/UiId、四层显示、同步/异步打开与取消、查询和批量关闭、CloseTo、焦点恢复、复用与每次打开的 Scope 所有权、外部释放恢复、输入边界、失败原子性、场景清理，以及 Debugger 有界请求来源与存活时间；仍等待动画、数据绑定和真实大型 UI 内存预算。",
       "manual_pages": [
         "getting-started/first-ui.md",
         "getting-started/switch-procedures.md",
@@ -264,27 +297,27 @@
         "guides/diagnostics/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:6f96978a46ec323bb17a5b86ba8a9c212d2b41d826df00c9f6d8a8e89d53c998"
+      "reviewed_contract_hash": "sha256:41d1e86eb543bbdf070e9adcc165a592f472cfc97a28f791469ea1ba763be3f3"
     },
     "data-table-runtime": {
       "contract": "addons/godo_framework/Runtime/DataTable/USAGE.md",
       "status": "documented",
-      "reason": "功能指南已覆盖业务显式加载、生成门面、表级可观察进度、活动加载存活时间、事务发布前后的 IsLoaded 状态、重复加载、取消与单次错误处理、卸载、Client/Server 子集、更新边界、源生成 Manifest JSON、Windows ExportRelease 及 Debugger 只读诊断；Android/iOS 仍待对应平台最终导出验收。",
+      "reason": "功能指南已覆盖业务显式加载、生成门面、表级可观察进度、活动加载存活时间、事务发布前后的 IsLoaded 状态、重复加载、取消与单次错误处理、卸载、Client/Server 子集、更新边界、源生成 Manifest JSON、逐表摘要防混批、Windows ExportRelease 及 Debugger 只读诊断；Android/iOS 仍待对应平台最终导出验收。",
       "manual_pages": [
         "guides/data-tables/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:12cb5a678f3bace93de55e86e44b99bcaf6ad7852878cdc5b98a4fb0a48d959a"
+      "reviewed_contract_hash": "sha256:0bf2617217aeec60f65938bb568f31f4429b08a0da0268e6dd7450ed87ddf8b5"
     },
     "data-table": {
       "contract": "addons/godo_framework/Tools/DataTable/USAGE.md",
       "status": "documented",
-      "reason": "功能指南已覆盖单一 Schema、.datafiles、可视化维护、CSV 排除与缺失状态、只读检查、事务生成、可观察完成标记、过期校验、单表限制、Client/Server 隔离和发布门禁的分阶段失败处理；当前仍需继续验证格式与生成 API 的迁移成本及跨平台正式发布流程。",
+      "reason": "功能指南已覆盖单一 Schema、.datafiles、可视化维护、CSV 排除与缺失状态、字段生成同名冲突、只读检查、事务生成、导出预览失效后的重试、可观察完成标记、过期校验、单表限制、Client/Server 隔离、逐表摘要和分阶段发布门禁。格式与生成 API 的迁移成本及跨平台发布仍待验证。",
       "manual_pages": [
         "guides/data-tables/index.md"
       ],
       "api_reference_status": "verified",
-      "reviewed_contract_hash": "sha256:d612d6a51eb00be42634463ab11582e64645bc9854eab189aebdd3106f109f5c"
+      "reviewed_contract_hash": "sha256:05e8d56ef0806bb0843485a11fe95a0025a172432176514130345b0183c17f17"
     }
   }
 }

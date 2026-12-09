@@ -21,11 +21,14 @@ public sealed partial class UiService : Node
         VerifyLayer(entry.Layer);
         Control view = TakeCachedOrInstantiate(id, entry);
         _layers.Mount(this, view, entry.Key, entry.Layer);
-        return RegisterConfiguredView(view, id, entry);
+        return RegisterConfiguredView(view, id, entry, out _);
     }
 
     /// <inheritdoc />
     public TView Open<TView>(UiId id, Action<TView>? configure = null)
+        where TView : Control => OpenConfiguredView(id, configure, out _);
+
+    internal TView OpenConfiguredView<TView>(UiId id, Action<TView>? configure, out ulong openingId)
         where TView : Control
     {
         VerifyReady();
@@ -37,7 +40,7 @@ public sealed partial class UiService : Node
         VerifyLayer(entry.Layer);
         TView view = TakeCachedOrInstantiate<TView>(id, entry);
         ConfigureAndMount(view, entry.Key, entry.Layer, configure);
-        return RegisterConfiguredView(view, id, entry);
+        return RegisterConfiguredView(view, id, entry, out openingId);
     }
 
     /// <inheritdoc />
@@ -119,10 +122,12 @@ public sealed partial class UiService : Node
     private TView RegisterConfiguredView<TView>(
         TView view,
         UiId id,
-        UiRuntimeConfigEntry entry)
+        UiRuntimeConfigEntry entry,
+        out ulong openingId)
         where TView : Control
     {
-        _uiIds.Add(view, id);
+        openingId = ++_lastOpeningId;
+        _configuredOpenings.Add(view, new ConfiguredOpening(id, openingId));
         if (!entry.ReuseInstance || view is not IPoolable poolable)
         {
             RestoreOpenedFocus(view, entry.Layer);

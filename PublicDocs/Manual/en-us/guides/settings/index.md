@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/settings/index.md
-translation_source_hash: sha256:ca3fe0d6580d6f4f6715a2437d86ae01b0d06a8ef056cd84cf9df9081a485b6d
+translation_source_hash: sha256:62840e84729a8434dba520ca9ee8ca27bba2e1545a00deec20e7e0a92f0208a6
 ---
 
 # Settings: apply and persist player preferences
@@ -10,6 +10,17 @@ translation_source_hash: sha256:ca3fe0d6580d6f4f6715a2437d86ae01b0d06a8ef056cd84
 Do not assume desktop-window capability on mobile. UI expresses player choice; the service handles adaptation and results. Use its state and events when audio or language changes refresh UI.
 
 See the [Save, Settings, and Localization workflow](../save-settings-localization/index.md) for the full flow.
+
+## Let players try Windows display settings
+
+On Apply, pass the visible settings page, window mode and window size to `BeginDisplayPreview`. A `null` result means the current environment does not offer previews. When a preview starts, show the countdown from `RemainingSeconds` and offer Keep and Revert actions.
+
+```csharp
+var preview = settings.BeginDisplayPreview(
+    settingsPage, SettingsWindowMode.Borderless, new Vector2I(1600, 900));
+```
+
+On Keep, call `preview.Confirm()` and call `settings.Save()` once it returns `true`. On Revert, call `preview.Cancel()`. If the player cannot see the confirmation button, the game attempts to restore the previous window state when the countdown expires, even while paused. The preview also reverts when the page is hidden or leaves the scene tree. Fullscreen fills the current monitor. The selected size is kept for later use in windowed mode. If applying the change fails, show a message and refresh the page from the current settings.
 
 ## Capability map
 

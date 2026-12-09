@@ -49,6 +49,8 @@ bool released = pool.Release(projectile);
 ## 生命周期与失败语义
 
 - Pool 拥有它创建的所有节点；外部禁止直接 QueueFree 活动节点。
+- `OnAcquire` 成功返回并通过有效性检查后，才登记活动节点。回调内对当前节点调用 `Release` 会返回 false 并报告警告。
+- 如 `OnAcquire` 回调关闭了池，当前节点会清理，`Acquire` 抛出 `ObjectDisposedException`。`OnRelease` 回调关闭池时，当前节点清理后直接释放。
 - 重复 Release 或释放非本池节点返回 false，并通过 ErrorHub 警告。
 - `OnAcquire` 失败会回滚并释放该节点，再抛出 `InvalidOperationException`。
 - `OnRelease` 失败仍会移除并释放节点，再抛出 `InvalidOperationException`，不会把脏节点放回池。
@@ -71,7 +73,7 @@ bool released = pool.Release(projectile);
 & $env:GODOT_PATH --headless --path . Verification/Automated/NodePoolRegression.tscn
 ```
 
-当前 runner 已通过 `dotnet build` 编译，并在项目声明的 Godot Mono Headless 版本中完成 14/14 项验证；成功退出码为 0，失败退出码为 1。测试节点只存在于 `Verification/Automated/`，不进入框架发布包。
+当前 runner 在 Godot Mono Headless Debug 完成 16/16 项，Windows 托管导出完成 14/14 项。成功退出码为 0，失败退出码为 1。新增用例覆盖激活期间提前归还、连续租借身份隔离，以及回调内关闭后的清理。
 
 ## 常见误用
 

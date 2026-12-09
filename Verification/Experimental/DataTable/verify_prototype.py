@@ -70,6 +70,7 @@ def verify_determinism(sources: Path) -> None:
     compile_tables(PROFILE_PATH, sources / "small", second, generated_copy)
     assert_equal(digest_files(first), digest_files(second), "相同输入产生了不同产物")
     assert_equal(first_csharp, generated_copy.read_bytes(), "相同 Profile 产生了不同 C# 代码")
+    verify_manifest_payload_hashes(first, "manifest.json")
     print("[DataTablePrototype] PASS: 确定性产物")
 
 
@@ -218,6 +219,77 @@ def verify_cli_modes(sources: Path) -> None:
     if "逃逸" not in escaping_result.stderr:
         raise RuntimeError("Schema 路径逃逸未产生明确错误。")
     print("[DataTablePrototype] PASS: Schema 路径逃逸拒绝")
+
+
+def verify_generated_field_names() -> None:
+    root = ARTIFACT_ROOT / "scratch" / "generated-field-names"
+    source = root / "source"
+    source.mkdir(parents=True)
+    schema = root / ".datatable.schema.json"
+    fields = [
+        {"name": name, "type": "string", "required": True}
+        for name in ("id", "item_code", "variant_code")
+    ]
+    first = dict(id="Item", source="items.csv", audience="Shared", schema_version=1, primary_key="id", fields=fields)
+    second = dict(first, id="Reward", source="rewards.csv", fields=[field.copy() for field in fields])
+    profile = dict(
+        format_version=FORMAT_VERSION, data_set_id="test.field_names", protocol_version=1,
+        namespace="Game.DataTables.FieldNames", source_directory="source", output_directory="runtime",
+        csharp_output="FieldNames.g.cs", tables=[first, second],
+    )
+    valid_csv = "id,item_code,variant_code\nrecord,some,other\n"
+    for table in profile["tables"]:
+        (source / table["source"]).write_text(valid_csv, encoding="utf-8")
+    schema.write_text(json.dumps(profile), encoding="utf-8")
+    run_compiler("generate", "--schema", str(schema))
+
+    first["schema_version"] = 2
+    fields[-1]["name"] = "itemCode"
+    schema.write_text(json.dumps(profile), encoding="utf-8")
+    (source / first["source"]).write_text(valid_csv.replace("variant_code", "itemCode"), encoding="utf-8")
+    before_rejection = digest_files(root)
+    for command, *options in (("check",), ("generate",), ("generate", "--table", "Item"), ("verify-generated",)):
+        result = run_compiler(command, "--schema", str(schema), *options, expected_exit=1)
+        if not all(fragment in result.stderr for fragment in ("Item", "item_code", "itemCode", "ItemCode", "冲突")):
+            raise RuntimeError(f"生成字段命名冲突未报告表、字段和生成名称：{result.stderr}")
+        assert_equal(before_rejection, digest_files(root), "生成字段命名冲突改写了文件")
+    print("[DataTablePrototype] PASS: 拒绝同表生成属性名冲突并保留原产物")
+
+    fields[-1]["name"] = "variant_code"
+    schema.write_text(json.dumps(profile), encoding="utf-8")
+    (source / first["source"]).write_text(valid_csv, encoding="utf-8")
+    run_compiler("generate", "--schema", str(schema))
+    run_compiler("verify-generated", "--schema", str(schema))
+    print("[DataTablePrototype] PASS: 字段改名后生成成功，跨表同名允许")
+
+
+def verify_editor_export_preview(sources: Path) -> None:
+    root = ARTIFACT_ROOT / "scratch" / "editor-preview"
+    shutil.copytree(sources / "small", root / "source")
+    schema = root / ".datatable.schema.json"
+    profile = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+    profile.update(source_directory="source", output_directory="first", csharp_output="first.cs")
+    schema.write_bytes(json.dumps(profile).encode("utf-8"))
+    original_digest = hashlib.sha256(schema.read_bytes()).hexdigest()
+    arguments = ("generate", "--schema", str(schema), "--preview-schema-sha256")
+    run_compiler(*arguments, original_digest)
+
+    profile.update(output_directory="second", csharp_output="second.cs")
+    schema.write_bytes(json.dumps(profile, indent=2).replace("\n", "\r\n").encode("utf-8-sig"))
+    before = digest_files(root)
+    for scope in ((), ("--table", "Item")):
+        result = run_compiler(*arguments, original_digest, *scope, expected_exit=1)
+        if "请重新预览" not in result.stderr:
+            raise RuntimeError(f"过期导出预览未给出明确提示：{result.stderr}")
+        assert_equal(before, digest_files(root), "过期导出预览改写了产物")
+    print("[DataTablePrototype] PASS: 过期预览阻止全量与单表写入")
+
+    current_digest = hashlib.sha256(schema.read_bytes()).hexdigest()
+    run_compiler(*arguments, current_digest)
+    run_compiler(*arguments, current_digest, "--table", "Item")
+    if not (root / "second" / "Item.gdtb").is_file() or not (root / "second.cs").is_file():
+        raise RuntimeError("重新预览未在新目标生成产物。")
+    print("[DataTablePrototype] PASS: 新预览允许全量与单表导出")
 
 
 def verify_output_rollback() -> None:
@@ -521,6 +593,8 @@ def verify_export_target_artifacts(sources: Path) -> None:
         raise RuntimeError(f"Server Manifest audience 过滤错误：{sorted(server_ids)}")
     if not {"Item", "ItemCategory"}.issubset(client_ids & server_ids):
         raise RuntimeError("Shared 表未同时进入 Client / Server Manifest。")
+    verify_manifest_payload_hashes(output, "manifest.client.json")
+    verify_manifest_payload_hashes(output, "manifest.server.json")
     for name in ["debug.json", "debug.client.json", "debug.server.json", "build-report.json", "normalized.ir.json"]:
         if (output / name).exists():
             raise RuntimeError(f"默认生成了不应存在的诊断产物：{name}")
@@ -640,6 +714,16 @@ def binary_layout(data: bytearray) -> tuple[int, int, int, int]:
     return row_count, hash_offset, payload_offset, string_count
 
 
+def verify_manifest_payload_hashes(directory: Path, manifest_name: str) -> None:
+    manifest = json.loads((directory / manifest_name).read_text(encoding="utf-8"))
+    for table in manifest["tables"]:
+        artifact = bytearray((directory / table["artifact"]).read_bytes())
+        _, hash_offset, payload_offset, _ = binary_layout(artifact)
+        expected = hashlib.sha256(artifact[payload_offset:]).hexdigest()
+        assert_equal(artifact[hash_offset:payload_offset].hex(), expected, f"{table['id']} 文件头摘要错误")
+        assert_equal(table["payload_sha256"], expected, f"{manifest_name} 表 {table['id']} 的摘要错误")
+
+
 def refresh_payload_hash(data: bytearray, hash_offset: int, payload_offset: int) -> None:
     data[hash_offset:payload_offset] = hashlib.sha256(data[payload_offset:]).digest()
 
@@ -714,6 +798,8 @@ def main() -> int:
     verify_determinism(sources)
     verify_invalid_cases(sources)
     verify_cli_modes(sources)
+    verify_generated_field_names()
+    verify_editor_export_preview(sources)
     verify_output_rollback()
     verify_single_table_generation(sources)
     verify_file_commit_rollback()
@@ -721,7 +807,7 @@ def main() -> int:
     verify_export_target_artifacts(sources)
     build_performance_artifacts(sources, arguments.performance_rows)
     build_corruption_artifacts()
-    print("[DataTablePrototype] PASS (41/41)")
+    print("[DataTablePrototype] PASS (45/45)")
     return 0
 
 

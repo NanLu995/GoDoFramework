@@ -95,22 +95,29 @@ public sealed class SessionObserver : IDisposable
 
 ## 线程与性能
 
-- EventChannel 仅允许 Godot 主线程调用，不提供线程安全保证。
+- 等待 GoDoRuntime 记录主线程后，在该线程派发、注册、解绑和查询诊断。Debug 和 Release 都会以 `InvalidOperationException` 拒绝后台调用，拒绝时不会触碰 Godot 节点、订阅表或回调。后台任务应先返回主线程，再发布事件。
+- 手动解绑和 `EventScope.Dispose()` 应在 Runtime 停止前完成。后台释放作用域被拒绝后，仍可在主线程正常释放。`Bind` 绑定的节点在 Runtime 停止后退树时仍会自动解绑。
 - `struct` 事件避免事件对象的堆分配，但监听委托和首次容器扩容仍可能分配。
 - 不要用 EventChannel 传递超大结构体；必要时传递轻量标识或稳定引用。
 - Debug 可用 `GetListenerCount<T>()` 和 `DumpRegistry()`；Release 不应依赖这些诊断结果。
 
-## Debugger 监听来源诊断
+## Debugger 事件诊断
 
 Debug 构建的 Debugger `框架 / Events` 页面可在选中事件后显示最多 64 个当前监听来源，包括回调类型与方法、`On` / `Once` / `Bind` / `EventScope` 注册方式、Owner、优先级和已注册时长。`Bind` 会显示 Node 名称、实例 ID，并在 Tooltip 中提供路径；普通实例委托显示目标类型，静态回调明确标为静态。
 
 来源信息只保存有界文本、实例 ID 与单调时间戳，不保存调用栈，也不会额外持有回调目标或 Node。`Off`、`Once` 成功派发、Node 退出树和 `EventScope.Dispose()` 都会立即从来源快照移除对应监听。该能力只用于定位忘记解绑、Owner 不符合预期或优先级错误，不构成事件触发历史，Release 不包含这些元数据和快照入口。
 
+Events 页还能在 Debug 主线程上手动开始一次发布采集。每次完成的派发按实际执行结果累计发布、无回调、成功回调和失败回调。一次发布可对应多个回调，同类型重入按独立发布计算。`Once` 跳过的回调不计入成功或失败。停止时保留结果，尚未完成的派发不再写入已停止的采集。每次采集最多记录 64 种类型，超出容量的发布累计到省略数。
+
+采集默认关闭，启动时一次性分配有界计数表。采集不持有消息、回调或异常对象，派发不增加采集相关的锁或每次分配。Release 不编译采集实现。实际性能取决于回调和现有日志开销。
+
 ## 自动回归验证
 
 CoreProbe 可独立验证纯 .NET 的优先级和解除监听。`Bind(Node, …)` 的退树自动解绑继续由 Godot 场景回归验证。
 
-`Verification/Automated/EventChannelRegression.tscn` 覆盖优先级与稳定顺序、重复监听去重、Once 重入、派发期间增删、嵌套派发的延迟提交、监听者异常隔离、EventScope 释放后拒绝注册、树外 Bind 拒绝注册、重复 Bind、Node 生命周期解绑，以及 Debug 监听来源分类、Owner 信息、移除时机和 64 条上限。
+`Verification/Automated/EventChannelRegression.tscn` 覆盖优先级与稳定顺序、重复监听去重、Once 重入、派发期间增删、嵌套派发的延迟提交、监听者异常隔离、EventScope 释放后拒绝注册、树外 Bind 拒绝注册、重复 Bind、Node 生命周期解绑，以及 Debug 监听来源分类、Owner 信息、移除时机和 64 条上限。线程回归同时验证后台操作失败后订阅表和作用域仍可正常使用，以及 Runtime 停止后 Node 退树仍能解绑。
+
+发布采集回归覆盖无监听、`Once` 重入、抛异常后的继续派发、派发期间停止、停止后冻结和容量上限。
 
 先完成 C# 编译，再设置 `GODOT_PATH` 指向项目声明版本的 Godot Mono Console：
 

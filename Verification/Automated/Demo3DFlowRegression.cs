@@ -125,8 +125,9 @@ public sealed partial class Demo3DFlowRegression : Node
 #endif
 
             VerifyPauseOwnership(tree, ui);
+            await VerifyLateHudProgressAsync(procedures, ui);
 
-            for (int index = 0; index < 5; index++)
+            for (int index = 3; index < 5; index++)
                 EventChannel.Emit<CollectibleCollectedEvent>();
 
             await WaitForProcedureAsync<ResultProcedure>(procedures);
@@ -147,6 +148,7 @@ public sealed partial class Demo3DFlowRegression : Node
             EventChannel.Emit<RetrySelectedEvent>();
             await WaitForProcedureAsync<GameplayProcedure>(procedures);
             Assert(!tree.Paused, "Retry 进入 Gameplay 后 SceneTree 仍然暂停");
+            Assert(ReadHudProgress(GetGameplayHud(ui)) == "能量核心：0 / 5", "Retry 后 HUD 沿用了旧关卡进度");
             AssertNoTopView(ui, UiLayer.View, "Retry 后 Result View 仍然打开");
             EcsSwarmDemo secondSwarm = RequireEcsSwarmDemo();
             Assert(secondSwarm.Store.Count == EcsSwarmDemo.SwarmEntityCount,
@@ -386,10 +388,10 @@ public sealed partial class Demo3DFlowRegression : Node
             PushCancelKey(tree, pressed: true);
             await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             PushCancelKey(tree, pressed: false);
-            await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            await WaitUntilAsync(() => capture.IsCompleted, "Esc 没有结束改键采集");
             Assert(!tree.Paused, "改键期间的 Esc 触发了暂停");
-            rebinding.CancelCapture();
             Assert(await capture is null, "Esc 被采集为新键");
+            Assert(!rebinding.IsCapturing, "Esc 取消后仍在采集");
         }
         finally
         {
@@ -417,6 +419,51 @@ public sealed partial class Demo3DFlowRegression : Node
         using var input = new InputEventJoypadButton { Device = 1, ButtonIndex = button, Pressed = pressed };
         tree.Root.PushInput(input);
     }
+
+    private async Task VerifyLateHudProgressAsync(IProcedureService procedures, IUiService ui)
+    {
+        var gameplay = (GameplayProcedure)procedures.Current!;
+        GameplayHud original = GetGameplayHud(ui);
+        EventChannel.Emit<CollectibleCollectedEvent>();
+        Assert(ReadHudProgress(original) == "能量核心：1 / 5", "原 HUD 没收到收集进度");
+        using UiScope<GameplayHud> late = gameplay.OpenHud(ui);
+        Assert(ReadHudProgress(late.View) == ReadHudProgress(original), "晚打开的 HUD 没收到当前进度");
+
+        EventChannel.Emit<CollectibleCollectedEvent>();
+        Assert(ReadHudProgress(original) == "能量核心：2 / 5" &&
+            ReadHudProgress(late.View) == ReadHudProgress(original),
+            "两个 HUD 没有同步更新进度");
+
+        int callbackErrors = 0;
+        void CountObservableErrors(ErrorReport report)
+        {
+            if (report.Module == nameof(ObservableValue<int>))
+                callbackErrors++;
+        }
+
+        ErrorHub.OnError += CountObservableErrors;
+        try
+        {
+            GameplayHud closingHud = late.View;
+            late.Dispose();
+            await WaitUntilAsync(() => !GodotObject.IsInstanceValid(closingHud), "晚打开的 HUD 关闭后未释放");
+            EventChannel.Emit<CollectibleCollectedEvent>();
+            Assert(ReadHudProgress(original) == "能量核心：3 / 5" && callbackErrors == 0,
+                "关闭的 HUD 未解除观察，或仍在显示的 HUD 未更新");
+        }
+        finally
+        {
+            ErrorHub.OnError -= CountObservableErrors;
+        }
+    }
+
+    private static GameplayHud GetGameplayHud(IUiService ui) =>
+        ui.TryGetTop(UiLayer.Scene, out Control? view) && view is GameplayHud hud
+            ? hud
+            : throw new InvalidOperationException("缺少 Gameplay HUD");
+
+    private static string ReadHudProgress(GameplayHud hud) =>
+        hud.GetNode<Label>(hud.ProgressLabelPath).Text;
 
     private async Task WaitForProcedureAsync<TProcedure>(IProcedureService procedures)
         where TProcedure : IProcedure

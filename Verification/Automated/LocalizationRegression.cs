@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Godot;
 using GoDo;
 
@@ -24,9 +25,11 @@ public sealed partial class LocalizationRegression : Node
             Run("空翻译键拒绝", VerifyInvalidTranslationKeys);
             Run("Settings Locale 内存持久化往返", VerifySettingsPersistence);
             Run("伪本地化运行时开关", VerifyPseudolocalization);
+            Run("玩家语言格式化数字、日期及复数模板", VerifyLocaleFormatting);
+            Run("格式化失败与固定区域性回退", VerifyFormattingFailuresAndFallback);
             Run("无翻译资源的核心包回退", VerifyEmptyTranslationFallback);
 
-            GD.Print($"[LocalizationRegression] PASS ({_passed}/8)");
+            GD.Print($"[LocalizationRegression] PASS ({_passed}/10)");
             GetTree().Quit(0);
         }
         catch (Exception exception)
@@ -178,6 +181,58 @@ public sealed partial class LocalizationRegression : Node
         AssertEqual("TEST.GREETING", localization.Translate("TEST.GREETING"), "空项目未回退到源键");
     }
 
+    private static void VerifyLocaleFormatting()
+    {
+        ILocalizationService localization = Services.Get<ILocalizationService>();
+        ISettingsService settings = Services.Get<ISettingsService>();
+        string previousLocale = localization.CurrentLocale;
+        CultureInfo previousCulture = CultureInfo.CurrentCulture;
+        CultureInfo previousUICulture = CultureInfo.CurrentUICulture;
+        CultureInfo ambientCulture = CultureInfo.GetCultureInfo("en-US");
+        var date = new DateTime(2026, 3, 18);
+
+        try
+        {
+            CultureInfo.CurrentCulture = ambientCulture;
+            CultureInfo.CurrentUICulture = ambientCulture;
+            settings.SetLocale("en-US");
+            AssertEqual("1.25 in March",
+                localization.Format(localization.Translate("TEST.FORMAT_SUMMARY"), 1.25m, date),
+                "英文模板未使用对应数字和日期格式");
+            AssertEqual("1 test item",
+                localization.Format(localization.TranslatePlural("TEST.FORMAT_COUNT", "TEST.FORMAT_COUNT_PLURAL", 1), 1),
+                "单数模板格式化错误");
+            AssertEqual("2 test items",
+                localization.Format(localization.TranslatePlural("TEST.FORMAT_COUNT", "TEST.FORMAT_COUNT_PLURAL", 2), 2),
+                "复数模板格式化错误");
+
+            settings.SetLocale("fr-FR");
+            AssertEqual("En mars : 1,25",
+                localization.Format(localization.Translate("TEST.FORMAT_SUMMARY"), 1.25m, date),
+                "法语模板未使用对应数字和日期格式或参数顺序");
+            Assert(ReferenceEquals(ambientCulture, CultureInfo.CurrentCulture), "格式化修改了线程区域性");
+            Assert(ReferenceEquals(ambientCulture, CultureInfo.CurrentUICulture), "格式化修改了线程 UI 区域性");
+        }
+        finally
+        {
+            settings.SetLocale(previousLocale);
+            CultureInfo.CurrentCulture = previousCulture;
+            CultureInfo.CurrentUICulture = previousUICulture;
+        }
+    }
+
+    private static void VerifyFormattingFailuresAndFallback()
+    {
+        ILocalizationService localization = Services.Get<ILocalizationService>();
+        AssertThrows<FormatException>(() => localization.Format("{0", 1), "不完整的占位符未报错");
+        AssertThrows<FormatException>(() => localization.Format("{1}", 1), "越界的占位符未报错");
+        AssertThrows<ArgumentNullException>(() => localization.Format(null!, 1), "空模板未拒绝");
+        AssertThrows<ArgumentNullException>(() => localization.Format("{0}", (object?[])null!), "空参数数组未拒绝");
+
+        ILocalizationService unsupported = new FormattingLocale("en_!");
+        AssertEqual("1.25", unsupported.Format("{0:F2}", 1.25m), "不可识别的 Locale 未使用固定区域性");
+    }
+
     private static bool ContainsLocale(IReadOnlyList<LocalizationLocale> locales, string code)
     {
         for (int i = 0; i < locales.Count; i++)
@@ -214,6 +269,18 @@ public sealed partial class LocalizationRegression : Node
         }
 
         throw new InvalidOperationException(message);
+    }
+
+    private sealed class FormattingLocale(string locale) : ILocalizationService
+    {
+        public string CurrentLocale => locale;
+        public string DefaultLocale => throw new NotSupportedException();
+        public IReadOnlyList<LocalizationLocale> AvailableLocales => throw new NotSupportedException();
+        public bool IsPseudolocalizationEnabled => throw new NotSupportedException();
+        public bool IsLocaleSupported(string locale) => throw new NotSupportedException();
+        public string Translate(string key, string? context = null) => throw new NotSupportedException();
+        public string TranslatePlural(string singularKey, string pluralKey, int count, string? context = null) =>
+            throw new NotSupportedException();
     }
 
     private sealed class InMemorySaveService : ISaveService

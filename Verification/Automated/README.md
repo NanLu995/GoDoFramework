@@ -70,9 +70,11 @@ GitHub Actions 的 `Core Verification` 工作流从 `GoDoFramework.csproj` 读�
 
 `SchedulerCoreRegression` 使用人工时间推进验证三种时钟、Process/Physics、重复/取消/暂停、异常隔离、DelayAsync、跨线程 Token 取消与 Shutdown，并通过真实 SceneTree 验证 Owner 入树约束、绑定清理和退出树自动取消；Debug 构建另验证只读快照。该场景不进行真实等待，也不依赖 Scheduler 已接入 GoDoRuntime。
 
-`SchedulerRuntimeRegression` 使用 Autoload 注册的 `ISchedulerService` 验证真实 Process/Physics 采样、TimeScale、SceneTree 暂停、Owner 退出与服务退出清理。该场景包含短暂真实等待，外层 runner 超时仍是最终卡死保护。
+`SchedulerRuntimeRegression` 使用 Autoload 注册的 `ISchedulerService` 验证真实 Process/Physics 采样、TimeScale、SceneTree 暂停、Owner 退出与服务退出清理。事件等待另验证载荷、同帧事件与超时的两种先后顺序、非法超时、预取消、后台取消、Owner 退树和 Runtime 关闭。Debug 额外检查结算后的监听和任务数量。该场景包含短暂真实等待，外层 runner 超时仍是最终卡死保护。
 
-`GoDoRuntimeLifecycleRegression` 验证正常启动、长期服务注册、未观察任务异常诊断、关闭顺序、Procedure 取消回调失败后的清理，以及节点配置错误和部分服务已注册时的初始化回滚。测试会输出预期的注入异常，最终以 6/6 和进程退出码判断结果。
+该场景通过 `ScenePauseController` 进入实际暂停，验证暂停前后游戏时钟和真实时钟的差异，以及安装幂等、Owner 退树、主线程限制、控制器退出还原原状态和旧令牌失效。`Demo3DFlowRegression` 另验证菜单和调试面板的重叠暂停、重复释放与已有暂停的恢复。
+
+`GoDoRuntimeLifecycleRegression` 验证正常启动、装配前拒绝存档与迁移接口冲突、共享就绪与关闭、等待者单独取消、就绪前关闭、未观察任务异常诊断、关闭顺序、Procedure 取消回调失败后的清理，以及早期核心初始化、节点配置错误和服务注册后 UI 挂载失败的回滚。另验证直接退树兜底。测试会输出预期的注入异常，最终以 11/11 和进程退出码判断结果。
 
 已经完成编译时可使用 `--skip-build` 跳过集成工作区构建。每个场景默认超时 60 秒，可通过 `--timeout` 调整。
 

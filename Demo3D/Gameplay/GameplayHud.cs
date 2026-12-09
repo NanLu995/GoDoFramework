@@ -33,6 +33,15 @@ public sealed partial class GameplayHud : Control
     private IInputRebindingPersistence? _rebindingPersistence;
     private IInputPromptQuery? _promptQuery;
     private bool _captureOwned;
+    private IReadOnlyObservableValue<int>? _collectedCount;
+    private int _collectibleTotal;
+    private IDisposable? _progressSubscription;
+
+    internal void ConfigureCollectionProgress(IReadOnlyObservableValue<int> collectedCount, int collectibleTotal)
+    {
+        _collectedCount = collectedCount;
+        _collectibleTotal = collectibleTotal;
+    }
 
     public override void _Ready()
     {
@@ -56,7 +65,6 @@ public sealed partial class GameplayHud : Control
         if (!_input.TryGetPromptQuery(out _promptQuery))
             throw new InvalidOperationException("Demo3D 需要支持输入提示查询的后端。");
 
-        EventChannel.Bind<CollectionProgressChangedEvent>(this, OnCollectionProgressChanged);
         EventChannel.Bind<InputDeviceChangedEvent>(this, OnInputDeviceChanged);
         EventChannel.Bind<InputBindingsChangedEvent>(this, OnInputBindingsChanged);
         _rebindJumpButton.Pressed += OnRebindJumpPressed;
@@ -64,10 +72,14 @@ public sealed partial class GameplayHud : Control
         _pauseButton.Pressed += OnPausePressed;
         UpdateDeviceLabel(_input.ActiveDevice);
         RefreshJumpPrompt();
+        _progressSubscription = _collectedCount?.Subscribe(OnCollectionProgressChanged);
     }
 
     public override void _ExitTree()
     {
+        _progressSubscription?.Dispose();
+        _progressSubscription = null;
+        _collectedCount = null;
         if (GodotObject.IsInstanceValid(_rebindJumpButton))
             _rebindJumpButton!.Pressed -= OnRebindJumpPressed;
         if (GodotObject.IsInstanceValid(_restoreJumpButton))
@@ -91,9 +103,9 @@ public sealed partial class GameplayHud : Control
         EventChannel.Emit<PauseRequestedEvent>();
     }
 
-    private void OnCollectionProgressChanged(CollectionProgressChangedEvent evt)
+    private void OnCollectionProgressChanged(int current)
     {
-        _progressLabel!.Text = $"能量核心：{evt.Current} / {evt.Total}";
+        _progressLabel!.Text = $"能量核心：{current} / {_collectibleTotal}";
     }
 
     private void OnInputDeviceChanged(InputDeviceChangedEvent evt)

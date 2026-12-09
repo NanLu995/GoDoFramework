@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/data-tables/index.md
-translation_source_hash: sha256:1d77c26479764c7e144ef6f2caa5fa0c9ef11ec88b439bbf20bd8b53a82aad07
+translation_source_hash: sha256:07d03f65cd13d45f25a5ff3fcf0fa89dd323ce38f014efba6c353d884ed043cc
 ---
 
 # Generate Validated Data Tables from CSV
@@ -47,6 +47,8 @@ DataTables/
 Open `GoDo Framework → 打开 GoDo Framework...`, select the standalone **数据表** entry directly below Project Configuration, and use `数据表配置 (DataTable Configuration)...` to maintain the Schema and `.datafiles`. `Runtime` and `BaseDataTables.g.cs` are generated and must not be edited. Committing generated artifacts is recommended so a fresh checkout compiles immediately and CI can verify that they are current. The Schema and `.datafiles` are excluded from the final game package.
 
 Source CSV uses UTF-8 and may contain a BOM. Column names must match Schema field names.
+
+Within a table, give fields distinct generated C# property names. For example, both `item_code` and `itemCode` become `ItemCode`. If validation reports a conflict, rename one field and its CSV column, then generate again.
 
 ## 2. Write CSV source
 
@@ -164,6 +166,8 @@ GoDo Framework → Open GoDo Framework... → 数据表 → 数据表配置 (Dat
 
 The window looks for `res://DataTables/Base/.datatable.schema.json` by default. It can edit the Schema, inspect or include data files, run **校验全部数据** for read-only validation, or use **导出当前表...** and **导出全部表...** in the data-export row. Export previews its targets and asks for confirmation, then tells Godot to rescan files when complete.
 
+If you switch or edit the Schema after opening the preview, export stops and keeps the existing artifacts. Open the preview again, review the new targets, and confirm.
+
 The Python path is stored only in local EditorSettings, not project configuration. Teams and CI share the version-controlled Schema.
 
 ## 6. Read generated tables in the game
@@ -188,6 +192,8 @@ Cancellation is observed only between tables and throws `OperationCanceledExcept
 Generated types remain assembly-internal for direct use in the same Godot C# project. Business code chooses when to load Base or DLC datasets and how to retry or degrade. The framework does not download, mount PCKs, perform hot updates, or select business versions.
 
 Runtime reading validates file magic, format version, schema, table ID, field count, size, and SHA-256 payload digest. Corruption or incompatibility throws explicitly. A single file is limited to 2 GiB.
+
+Newly generated datasets check each table against the Manifest's `payload_sha256`. If a `.gdtb` comes from a different build, the dataset is rejected even when its table name and version match. Restore the files from the same build and retry. Older data packages remain readable. After upgrading the generator, regenerate the Manifest and its C# reader together before the release check.
 
 ## 7. Verify generated output is current
 

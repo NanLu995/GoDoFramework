@@ -118,7 +118,12 @@ internal sealed class FrifloEcsDebugPanel : IDebugPanel
             item.SetText(0, world.NodePath);
             item.SetTooltipText(0, world.NodePath);
             item.SetText(1, world.UpdatePhase == EcsUpdatePhase.Physics ? "Physics" : "Process");
-            item.SetText(2, world.IsRunning ? "运行中" : "已暂停");
+            item.SetText(2, world switch
+            {
+                { IsFaulted: true } => "故障停机",
+                { IsRunning: true } => "运行中",
+                _ => "已暂停",
+            });
             item.SetText(3, world.EntityCount.ToString(CultureInfo.InvariantCulture));
             item.SetText(4, world.ArchetypeCount.ToString(CultureInfo.InvariantCulture));
             item.SetText(5, world.ArchetypeCapacity.ToString(CultureInfo.InvariantCulture));

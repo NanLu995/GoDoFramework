@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/input-rebinding/index.md
-translation_source_hash: sha256:2b2e7821f4be15f026bb48ffb0f9825e0122315440e48f6a5dcadf7546f8c076
+translation_source_hash: sha256:58d2c36d78a43c1e487b5b5f2949cc9e8e80bdde61f4f182b188026d74b9660d
 ---
 
 # Build a runtime input-rebinding screen
@@ -99,6 +99,24 @@ ShowConflictDialog(binding, candidate, conflicts);
 `FindConflicts` only reports facts. `Apply` does not clear or overwrite another slot automatically. Offer at least Cancel and Capture again. Add swapping or clearing only when the game's input rules define those operations.
 
 A candidate is an opaque, session-local value. Give it back only to the backend instance that created it; do not persist it or inspect GUIDE's internal object.
+
+### Swap two bindings after confirmation
+
+When another action already uses the new key, a backend that implements <xref:GoDo.IInputRebindingSwap> can provide a preview. Show the two current inputs using `Target` and `Conflicting`, then wait for the player to confirm the swap.
+
+```csharp
+if (rebinding is IInputRebindingSwap swaps &&
+    swaps.PrepareSwap(bindingId, candidate) is { } preview &&
+    await ConfirmSwapAsync(preview.Target, preview.Conflicting))
+{
+    if (swaps.TryApplySwap(preview))
+        RefreshBindings();
+    else
+        ShowMessage("Swap unavailable. Capture the input again.");
+}
+```
+
+For example, with jump bound to `J` and confirm bound to `Space`, select jump and capture `Space`. After confirmation, jump uses `Space` and confirm uses `J`. Save through the persistence service to keep the changes for the next launch. GUIDE provides a preview only when each input conflicts exclusively with the other slot and the device and value types are compatible.
 
 ## 5. Apply or restore a binding
 

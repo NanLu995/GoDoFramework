@@ -31,6 +31,7 @@ public sealed partial class LogHubRegression : Node
             Run("多实例日志文件回退", VerifyOccupiedLogFileFallback);
             Run("文件日志队列满", VerifyFileQueueCapacity);
             Run("文件日志目录不可写", VerifyUnavailableLogDirectory);
+            Run("发布版信息日志追踪成功和失败读档", VerifyReleaseInfoSaveTrace);
 #if DEBUG
             Run("重复日志聚合", VerifyDuplicateAggregation);
             Run("环形历史", VerifyDebugHistory);
@@ -299,9 +300,20 @@ public sealed partial class LogHubRegression : Node
             queueCapacity: 2,
             startWorker: false);
 
-        writer.Write(DateTime.UtcNow, LogLevel.Info, "first", "LogHubRegression", null);
-        writer.Write(DateTime.UtcNow, LogLevel.Info, "second", "LogHubRegression", null);
-        writer.Write(DateTime.UtcNow, LogLevel.Info, "third", "LogHubRegression", null);
+        const string module = "LogHubRegression";
+        LogHub.Initialize(writer);
+        try
+        {
+            LogHub.SetReleaseInfoEnabled(module, true);
+            LogHub.ReleaseInfo("first", module);
+            LogHub.ReleaseInfo("second", module);
+            LogHub.ReleaseInfo("ignored", "DisabledModule");
+            LogHub.ReleaseInfo("third", module);
+        }
+        finally
+        {
+            LogHub.Shutdown();
+        }
 
         AssertEqual(1, writer.DroppedLineCount, "队列满时没有准确统计丢弃数量");
         AssertEqual(
@@ -314,6 +326,86 @@ public sealed partial class LogHubRegression : Node
         Assert(
             !writer.TryConsumeDroppedLineCount(out _),
             "已消费的队列满摘要被重复返回");
+    }
+
+    private static void VerifyReleaseInfoSaveTrace()
+    {
+        const string module = "Game.Save";
+        string directory = CreateArtifactPath("release-info");
+        SaveSlot slot = SaveSlot.Create($"log-regression-{Guid.NewGuid():N}");
+        ISaveService saves = Services.Get<ISaveService>();
+        var codec = new TraceCodec();
+        using var writer = new RollingFileLogWriter(directory);
+        LogHub.Initialize(writer);
+        ErrorHub.AddReporter(writer);
+        try
+        {
+            LogChannel log = LogHub.For(module);
+            Assert(!LogHub.IsReleaseInfoEnabled(module), "新 Runtime 的发布版信息日志应默认关闭");
+            log.ReleaseInfo("disabled-before-enable");
+            LogHub.SetReleaseInfoEnabled(module, true);
+            Assert(LogHub.IsReleaseInfoEnabled(module), "模块启用后查询仍为关闭");
+            Assert(!LogHub.IsReleaseInfoEnabled("game.save"), "模块匹配必须区分大小写");
+            LogHub.ReleaseInfo("disabled-other-module", "game.save");
+
+            saves.Save(slot, 42, 1, codec);
+            log.ReleaseInfo("load-start", "operation=good-load");
+            AssertEqual(42, saves.Load(slot, codec).Value, "测试存档未读出预期数据");
+            log.ReleaseInfo("load-complete", "operation=good-load");
+
+            log.ReleaseInfo("load-start", "operation=failed-load");
+            try
+            {
+                saves.Load(slot, new TraceCodec(rejectDecode: true));
+                throw new InvalidOperationException("故障 Codec 未触发失败");
+            }
+            catch (SaveException exception)
+            {
+                log.Error(exception, "operation=failed-load");
+            }
+
+            LogHub.SetReleaseInfoEnabled(module, false);
+            Assert(!LogHub.IsReleaseInfoEnabled(module), "关闭模块后查询仍为启用");
+            log.ReleaseInfo("disabled-after-disable");
+
+            LogHub.SetReleaseInfoEnabled(module, true);
+            LogHub.Shutdown();
+            LogHub.Initialize(writer);
+            Assert(!LogHub.IsReleaseInfoEnabled(module), "Runtime 关闭后遗留模块设置");
+
+#if !DEBUG
+            int evaluated = 0;
+            log.Info($"{++evaluated}");
+            AssertEqual(0, evaluated, "原有 Info 在 Release 中仍计算参数");
+#endif
+            writer.Dispose();
+            string content = File.ReadAllText(Path.Combine(directory, RollingFileLogWriter.CurrentFileName));
+            int successStart = content.IndexOf("(operation=good-load) load-start", StringComparison.Ordinal);
+            int successEnd = content.IndexOf("(operation=good-load) load-complete", StringComparison.Ordinal);
+            int failureStart = content.IndexOf("(operation=failed-load) load-start", StringComparison.Ordinal);
+            int failureError = content.IndexOf("[Game.Save] [ERROR] (operation=failed-load)", StringComparison.Ordinal);
+            Assert(successStart >= 0 && successStart < successEnd && successEnd < failureStart && failureStart < failureError,
+                "本地日志缺少有序的成功与失败读档记录");
+            Assert(content.Contains("release-trace-codec-failure", StringComparison.Ordinal), "失败记录丢失 Codec 根因");
+            Assert(!content.Contains("disabled-", StringComparison.Ordinal), "已关闭模块的信息被写入");
+        }
+        finally
+        {
+            LogHub.Shutdown();
+            ErrorHub.RemoveReporter(writer);
+            writer.Dispose();
+            saves.Delete(slot);
+            DeleteArtifactPath(directory);
+        }
+    }
+
+    private sealed class TraceCodec(bool rejectDecode = false) : ISaveCodec<int>
+    {
+        public byte[] Encode(int value) => BitConverter.GetBytes(value);
+
+        public int Decode(ReadOnlySpan<byte> payload, int dataVersion) => rejectDecode
+            ? throw new InvalidOperationException("release-trace-codec-failure")
+            : BitConverter.ToInt32(payload);
     }
 
     private static void VerifyOccupiedLogFileFallback()

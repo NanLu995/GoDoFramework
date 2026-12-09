@@ -17,7 +17,7 @@
 - 将 GUIDE 状态转换为 GoDo 的 `Idle / Ongoing / Performed`，并在一次 GoDo 采样窗口内累计 `Started / Performed / Completed / Cancelled` 迁移。
 - GoDo 每帧只把适配器缓存复制到 InputFrame，不再轮询每个 GUIDE Action。
 - 从原始 Godot InputEvent 识别键鼠、实体手柄与触摸，并声明 `DeviceTracking` 能力。
-- 使用 GUIDE Remapper / InputDetector 提供查询、捕获、冲突检查、应用和恢复默认，并声明 `Rebinding` 能力。
+- 使用 GUIDE Remapper / InputDetector 提供查询、捕获、冲突检查、应用、可选双槽位交换和恢复默认，并声明 `Rebinding` 能力。
 - 复用同一 Remapper Binding，按 Context、Action 和设备提供稳定顺序的文本提示，并声明 `PromptQuery` 能力。
 - 使用 SaveService 保存 GUIDE 配置、恢复备份并声明 `RebindingPersistence` 能力。
 - 由 GoDoRuntime 统一更新和关闭后端。
@@ -158,7 +158,7 @@ if (input.ActiveDevice != InputDeviceKind.Unknown &&
 
 GUIDE 适配器按 `GuideInputProfile.Bindings` 顺序筛选当前绑定；改键后的输入设备优先，解绑槽位使用默认输入判断所属设备并返回空文本。提示只在查询时格式化，不进入每帧采样。当前文本适合作为设置界面或无图标 UI 的回退，图标资源和本地化由游戏管理。
 
-`Apply`、`RestoreDefault` 和 `LoadAndApply` 成功后发布 `InputBindingsChangedEvent`；失败并回滚时不发布。UI 同时监听该事件和 `InputDeviceChangedEvent` 即可刷新提示。
+`Apply`、`RestoreDefault`、`TryApplySwap` 和 `LoadAndApply` 成功后发布 `InputBindingsChangedEvent`。拒绝或失败时不发布。UI 同时监听该事件和 `InputDeviceChangedEvent` 即可刷新提示。
 
 ## 运行时重绑定
 
@@ -180,6 +180,8 @@ if (input.TryGetRebinding(out IInputRebinding? rebinding))
 - GUIDE 输入对象封装在适配器候选中，业务层不会获得插件类型。
 - GUIDE 当前版本会复用旧的有效 Mapping 缓存。应用或恢复绑定时，适配器保存有效 Context、清空缓存、应用配置后恢复 Context，强制从新绑定重建；失败时恢复旧配置。
 - 应用改键会短暂重建 GUIDE Context，属于设置界面低频操作，不应在每帧或连续滑动操作中调用。
+
+GUIDE 通过 `IInputRebindingSwap` 提供玩家确认后的双槽位交换。`PrepareSwap` 要求双方已有有效且不同的输入、相同的设备种类与槽位值类型，两个方向也都只能与另一方冲突。绑定变更后旧预览失效。`TryApplySwap` 复查同一组槽位的当前输入和冲突，用隔离的绑定字典暂存两个写入，最终一次应用配置并重建有效 Context。应用失败时沿用旧配置恢复路径。保存由业务在成功后显式调用。
 
 ## 配置持久化
 

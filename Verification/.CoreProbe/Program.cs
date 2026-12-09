@@ -16,6 +16,8 @@ try
     Console.WriteLine("[CoreProbe] Input PASS (2/2)");
     DataAndAudioRegression.Run();
     Console.WriteLine("[CoreProbe] Settings, Save and Audio PASS (3/3)");
+    ObservableValueRegression.Run();
+    Console.WriteLine("[CoreProbe] ObservableValue PASS (5/5)");
     return 0;
 }
 catch (Exception exception)

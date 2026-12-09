@@ -121,8 +121,8 @@ public sealed partial class UiService : Node
         bool isValid = IsInstanceValid(view);
         if (!key.IsValid)
             _debug.TryGetKey(view, out key);
-        if (!id.IsValid)
-            _uiIds.TryGetValue(view, out id);
+        if (!id.IsValid && _configuredOpenings.TryGetValue(view, out ConfiguredOpening opening))
+            id = opening.Id;
         bool hasFocus =
             isValid &&
             !isCached &&

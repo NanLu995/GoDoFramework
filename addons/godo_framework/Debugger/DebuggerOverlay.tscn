@@ -3144,6 +3144,24 @@ theme_override_colors/font_color = Color(0.91, 0.94, 0.98, 1)
 theme_override_font_sizes/font_size = 20
 text = "0"
 
+[node name="Capture" type="HBoxContainer" parent="Panel/Margin/VBox/Body/Page/EventsDashboard"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Toggle" type="Button" parent="Panel/Margin/VBox/Body/Page/EventsDashboard/Capture"]
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 11
+text = "开始采集"
+
+[node name="Status" type="Label" parent="Panel/Margin/VBox/Body/Page/EventsDashboard/Capture"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.53, 0.63, 0.74, 1)
+theme_override_font_sizes/font_size = 11
+text = "未采集"
+text_overrun_behavior = 3
+
 [node name="Search" type="LineEdit" parent="Panel/Margin/VBox/Body/Page/EventsDashboard"]
 layout_mode = 2
 focus_mode = 1

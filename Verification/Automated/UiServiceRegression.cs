@@ -54,6 +54,7 @@ public sealed partial class UiServiceRegression : Node
             await RunAsync("类型安全打开与挂载前配置", VerifyGenericOpen);
             await RunAsync("Single UI 实例复用", VerifyReusableUi);
             await RunAsync("Scoped UI 临时所有权", VerifyScopedOpen);
+            Run("旧 Scope 释放不关闭复用后的界面", VerifyScopedReopen);
             await RunAsync("异步打开与加载中并发保护", VerifyAsyncOpen);
             await RunAsync("异步打开取消", VerifyAsyncOpenCancellation);
             await RunAsync("按标识与层取消异步打开", VerifyManagedOpenCancellation);
@@ -63,7 +64,7 @@ public sealed partial class UiServiceRegression : Node
             await RunAsync("键盘与手柄焦点行为", VerifyFocusBehavior);
             await RunAsync("缓存重开时丢弃失效焦点", VerifyInvalidCachedFocus);
 
-            GD.Print($"[UiServiceRegression] PASS ({_passed}/22)");
+            GD.Print($"[UiServiceRegression] PASS ({_passed}/23)");
             GetTree().Quit(0);
         }
         catch (Exception exception)
@@ -833,6 +834,30 @@ public sealed partial class UiServiceRegression : Node
         await AssertThrowsAsync<InvalidOperationException>(
             () => Task.Run(direct.Dispose),
             "已释放 UiScope 在非主线程静默执行 Dispose");
+    }
+
+    private void VerifyScopedReopen()
+    {
+        using UiScope<UiConfigurableControl> original = _ui.OpenScoped<UiConfigurableControl>(ReusableViewId);
+        _ui.Close(original.View);
+        using UiScope<UiConfigurableControl> reopened = _ui.OpenScoped<UiConfigurableControl>(ReusableViewId);
+        Assert(ReferenceEquals(original.View, reopened.View), "回归用例没有复用同一界面节点");
+        int releaseCount = reopened.View.ReleaseCount;
+
+        original.Dispose();
+        original.Dispose();
+
+        Assert(original.IsDisposed, "旧 Scope 没有结束自身所有权");
+        Assert(_ui.TryGetTop(ReusableViewId, out Control? current) && ReferenceEquals(current, reopened.View),
+            "释放旧 Scope 关闭了复用后重新打开的界面");
+        Assert(reopened.View.ReleaseCount == releaseCount && !_ui.HasCachedInstance(ReusableViewId),
+            "旧 Scope 影响了新一次打开的释放或缓存状态");
+
+        reopened.Dispose();
+        Assert(!_ui.IsOpen(ReusableViewId) && _ui.HasCachedInstance(ReusableViewId),
+            "新 Scope 释放后未关闭界面并归还缓存");
+        Assert(reopened.View.ReleaseCount == releaseCount + 1, "新 Scope 没有执行恰好一次释放");
+        _ui.ClearCachedInstance(ReusableViewId);
     }
 
     private async Task VerifyAsyncOpenCancellation()

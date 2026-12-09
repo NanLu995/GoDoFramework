@@ -14,7 +14,7 @@ namespace GoDo;
 public sealed partial class SceneService : Node, ISceneService
 {
     private ResourceLoadOperation<PackedScene>? _loadOperation;
-    private TaskCompletionSource<bool>? _lifecycleCancellation;
+    private CancellationTokenSource? _loadCancellation;
     private int _lifecycleVersion;
 #if DEBUG
     private ResourceKey? _currentChangeKey;
@@ -43,7 +43,7 @@ public sealed partial class SceneService : Node, ISceneService
     public override void _ExitTree()
     {
         _lifecycleVersion++;
-        _lifecycleCancellation?.TrySetResult(true);
+        _loadCancellation?.Cancel();
 
         if (_loadOperation != null)
             _loadOperation.ProgressChanged -= OnLoadProgressChanged;
@@ -70,7 +70,7 @@ public sealed partial class SceneService : Node, ISceneService
     /// <param name="cancellationToken">只在提交新场景前取消当前等待的调用方令牌。</param>
     /// <returns>成功挂入场景树并成为 <see cref="SceneTree.CurrentScene"/> 的新场景节点。</returns>
     /// <exception cref="InvalidOperationException">不在 Godot 主线程调用、服务未进入场景树、服务位于当前主场景内部，或已有切换正在执行。</exception>
-    /// <exception cref="OperationCanceledException">调用方在场景提交前取消请求。</exception>
+    /// <exception cref="OperationCanceledException">调用方在提交前的取消检查中已取消请求，异常保留原调用方令牌。</exception>
     /// <exception cref="SceneChangeException">
     /// 加载、实例化或挂载目标场景失败，或服务离树导致切换取消；
     /// 生命周期取消时 <see cref="Exception.InnerException"/> 为 <see cref="OperationCanceledException"/>。
@@ -108,10 +108,10 @@ public sealed partial class SceneService : Node, ISceneService
         _debugStartedTicks = Time.GetTicksMsec();
 #endif
         int lifecycleVersion = _lifecycleVersion;
-        var lifecycleCancellation = new TaskCompletionSource<bool>();
-        _lifecycleCancellation = lifecycleCancellation;
-        TaskCompletionSource<bool>? callerCancellation = null;
-        CancellationTokenRegistration cancellationRegistration = default;
+        using var loadCancellation = cancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            : new CancellationTokenSource();
+        _loadCancellation = loadCancellation;
 
         try
         {
@@ -120,29 +120,22 @@ public sealed partial class SceneService : Node, ISceneService
             if (onProgress is not null)
                 _loadOperation.ProgressChanged += onProgress;
 
-            Task<PackedScene> loadCompletion = _loadOperation.Completion;
-            if (cancellationToken.CanBeCanceled)
+            PackedScene packedScene;
+            try
             {
-                callerCancellation = new TaskCompletionSource<bool>(
-                    TaskCreationOptions.RunContinuationsAsynchronously);
-                cancellationRegistration = cancellationToken.Register(
-                    static state => ((TaskCompletionSource<bool>)state!).TrySetResult(true),
-                    callerCancellation);
-                await Task.WhenAny(
-                    loadCompletion,
-                    lifecycleCancellation.Task,
-                    callerCancellation.Task);
-                cancellationToken.ThrowIfCancellationRequested();
+                packedScene = await _loadOperation.WaitAsync(loadCancellation.Token);
             }
-            else
+            catch
             {
-                await Task.WhenAny(loadCompletion, lifecycleCancellation.Task);
+                cancellationToken.ThrowIfCancellationRequested();
+                VerifyLifecycle(lifecycleVersion, key, phase);
+                throw;
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             VerifyLifecycle(lifecycleVersion, key, phase);
             MainThreadGuard.VerifyAccess();
 
-            PackedScene packedScene = await loadCompletion;
             cancellationToken.ThrowIfCancellationRequested();
             phase = SceneChangePhase.Instantiating;
 #if DEBUG
@@ -158,7 +151,7 @@ public sealed partial class SceneService : Node, ISceneService
 #if DEBUG
             _debugPhase = SceneDebugPhase.Committing;
 #endif
-            ReplaceCurrentScene(newScene, key, lifecycleVersion);
+            ReplaceCurrentScene(newScene, key, lifecycleVersion, cancellationToken);
             EventChannel.Emit<FrameworkMainSceneChangedEvent>();
             Progress = 1f;
 #if DEBUG
@@ -205,7 +198,6 @@ public sealed partial class SceneService : Node, ISceneService
         }
         finally
         {
-            cancellationRegistration.Dispose();
             if (_loadOperation != null)
             {
                 _loadOperation.ProgressChanged -= OnLoadProgressChanged;
@@ -214,8 +206,8 @@ public sealed partial class SceneService : Node, ISceneService
             }
 
             _loadOperation = null;
-            if (ReferenceEquals(_lifecycleCancellation, lifecycleCancellation))
-                _lifecycleCancellation = null;
+            if (ReferenceEquals(_loadCancellation, loadCancellation))
+                _loadCancellation = null;
 
             IsChanging = false;
 #if DEBUG
@@ -287,7 +279,8 @@ public sealed partial class SceneService : Node, ISceneService
         }
     }
 
-    private void ReplaceCurrentScene(Node newScene, ResourceKey key, int lifecycleVersion)
+    private void ReplaceCurrentScene(
+        Node newScene, ResourceKey key, int lifecycleVersion, CancellationToken cancellationToken)
     {
         SceneTree tree = GetTree();
         Node? oldScene = tree.CurrentScene;
@@ -295,23 +288,29 @@ public sealed partial class SceneService : Node, ISceneService
         try
         {
             tree.Root.AddChild(newScene);
+            cancellationToken.ThrowIfCancellationRequested();
             VerifyLifecycle(
                 lifecycleVersion,
                 key,
                 SceneChangePhase.Committing);
-            tree.CurrentScene = newScene;
-        }
-        catch (SceneChangeException)
-        {
-            if (IsInstanceValid(newScene))
-                newScene.QueueFree();
+            if (!IsInstanceValid(newScene) || newScene.IsQueuedForDeletion() || newScene.GetParent() != tree.Root)
+            {
+                throw new SceneChangeException(
+                    key,
+                    SceneChangePhase.Committing,
+                    $"场景挂载后无法作为当前主场景: {key.Value}");
+            }
 
-            throw;
+            tree.CurrentScene = newScene;
         }
         catch (Exception exception)
         {
-            if (IsInstanceValid(newScene))
+            if (IsInstanceValid(newScene) && !newScene.IsQueuedForDeletion())
                 newScene.QueueFree();
+
+            if (exception is SceneChangeException ||
+                (exception is OperationCanceledException && cancellationToken.IsCancellationRequested))
+                throw;
 
             throw new SceneChangeException(
                 key,

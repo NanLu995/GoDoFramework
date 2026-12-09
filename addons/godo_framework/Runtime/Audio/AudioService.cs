@@ -230,6 +230,13 @@ public sealed partial class AudioService : Node, IAudioService
         GetSfx().PlayAsync(key, options);
 
     /// <inheritdoc />
+    public Task<SfxPlaybackResult> PlaySfxAsync(ResourceKey key, SfxPlaybackOptions options, Node owner)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        return GetSfx().PlayAsync(key, options, owner);
+    }
+
+    /// <inheritdoc />
     public Task PrepareSfxAsync(
         ResourceKey key,
         CancellationToken cancellationToken = default) =>

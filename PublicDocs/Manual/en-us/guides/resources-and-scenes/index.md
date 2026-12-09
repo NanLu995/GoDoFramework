@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/resources-and-scenes/index.md
-translation_source_hash: sha256:0f2dd6d87d825c7c47db52c14d3174f02227191fe0194b085461317f38024105
+translation_source_hash: sha256:0062f791e561b45bb25e32ce71bb5010a93cd12e41802c1cae79eeef152d7bec
 ---
 
 # Manage Resource Manifests, Async Loading, and Scene Changes
@@ -101,6 +101,8 @@ Progress ranges from 0 to 1 and is delivered on Godot's main thread. Use a named
 
 Concurrent async requests for the same Key and type share one operation. Synchronous loading of that path during async work, or requesting another type, fails explicitly. An operation leaves the active table before code after `await` resumes, so an immediate reload receives a new operation while continuing to use Godot's cache.
 
+If the player can leave the current screen, use `await operation.WaitAsync(cancellationToken)` to cancel the screen's own wait. Cancellation throws `OperationCanceledException` while other callers continue waiting for the same resource. Unsubscribe any progress handler registered by the screen in `finally`.
+
 ## 5. Change the main content scene
 
 ```csharp
@@ -118,7 +120,7 @@ catch (SceneChangeException exception)
 }
 ```
 
-SceneService fully loads, verifies the PackedScene, instantiates it, and adds it to SceneTree before changing `CurrentScene`. A pre-commit failure leaves the old scene unchanged.
+SceneService loads and validates the PackedScene, instantiates it, and adds it to the SceneTree. After mounting callbacks such as `_Ready()` return, the target must still be valid, attached to the root, and clear of the deletion queue to become `CurrentScene`. A target that becomes invalid during mounting fails in the `Committing` phase and the old scene keeps running.
 
 `SceneChangeException.Phase` distinguishes Loading, Instantiating, and Committing. A loading failure may support retry or a fallback asset, while instantiation and commit failures more often indicate scene content or node-lifecycle errors. Diagnostics and recovery should read the enum instead of parsing exception messages.
 
@@ -146,7 +148,7 @@ After success, `Progress` remains at 1. A load, instantiation, attachment, or li
 
 - Missing, mismatched, or failed Resource: `ResourceLoadException`.
 - Scene load, instantiation, or attachment failure: `SceneChangeException`, retaining the target Key.
-- The caller cancels its `CancellationToken` before commit: `OperationCanceledException` is thrown directly and the old scene remains active. Once synchronous commit begins, that token no longer rolls back the new scene.
+- The service checks the caller's `CancellationToken` before setting `CurrentScene`, including after any cancellation triggered from `_Ready()`. Cancellation at this point throws `OperationCanceledException` with the original token and preserves the old scene.
 - SceneService leaves the tree or shuts down: an uncommitted change ends immediately with a SceneChangeException whose direct inner exception is `OperationCanceledException`; ResourceHub's shared underlying load may still finish.
 - ResourceHub shutdown: unfinished waiters receive `OperationCanceledException`; Godot's underlying load may still finish.
 

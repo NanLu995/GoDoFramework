@@ -2,7 +2,7 @@
 
 ## 定位
 
-`StateMachine<TContext, TState>` 是同步、纯 C#、可继承的有限状态机内核。它只管理当前状态、Enter/Exit 生命周期、可选 Update、FIFO 重入切换与关闭，不依赖 Godot Node、场景树、Services、事件或具体玩法类型。
+`StateMachine<TContext, TState>` 是同步、纯 C#、可继承的有限状态机内核。它管理当前状态、Enter/Exit 生命周期、可选迁移准入和 Update、FIFO 重入切换与关闭，不依赖 Godot Node、场景树、Services、事件或具体玩法类型。
 
 业务可以通过继承得到语义明确的状态机，例如角色动作、敌人决策或技能执行状态机。顶层场景、UI 和资源生命周期继续使用 Procedure；StateMachine 不替代 Procedure，也不继承 Procedure。
 
@@ -12,6 +12,7 @@
 public sealed class CharacterActionContext
 {
     public required CharacterModel Model { get; init; }
+    public bool IsStunned { get; set; }
 }
 
 public interface ICharacterActionState : IState<CharacterActionContext>
@@ -25,6 +26,11 @@ public sealed class CharacterActionStateMachine
         : base(context)
     {
     }
+
+    protected override bool CanTransition(
+        CharacterActionContext context,
+        ICharacterActionState currentState,
+        ICharacterActionState nextState) => !context.IsStunned || nextState is IdleState;
 }
 
 public sealed class IdleState : ICharacterActionState,
@@ -64,8 +70,14 @@ actions.Tick(deltaSeconds);
 - 正常同步完成返回 `Changed`。
 - Enter 或 Exit 内调用 `Change` 不递归执行，返回 `Queued` 并进入 FIFO 队列；最外层 `Change` 会在返回前处理完整个队列。
 - 队列中的目标在轮到执行时若已经是当前实例，会被忽略。
-- 忽略的重复实例不计入切换上限；只有实际开始执行生命周期的目标才计数。
+- 忽略的重复实例与 Guard 拒绝的目标不计入切换上限。只有实际开始执行生命周期的目标才占用切换额度。
 - `Tick` 只调用当前状态实现的 `IUpdatableState<TContext>.Update`。`deltaSeconds` 原样传递，合法范围和固定/可变时间步由业务驱动层决定。
+
+### 统一判断能否切换
+
+在业务状态机的派生类重写 `CanTransition(context, currentState, nextState)`，例如上面的状态机在角色硬直期间只允许切换到 Idle。`Change` 在旧状态 `Exit` 前检查，同步拒绝返回 `StateChangeResult.Rejected`，当前状态及其生命周期保持原样。首次进入与同实例请求无需检查。
+
+排队请求轮到执行时，以实际的当前状态为准。被拒绝的请求在原位置跳过，后续请求继续执行。`Queued` 仅表示已排队，调用方可在最外层 `Change` 返回后检查 `CurrentState`。Guard 应只读取上下文与状态，在其内部调用本机 `Change`、`Tick` 或 `Dispose` 会抛 `InvalidOperationException`。
 
 ## 异常与终止故障策略
 
@@ -82,6 +94,8 @@ Enter 或 Exit 抛出的原始异常不包装、不吞掉，并原样传播给�
 Enter 实现必须在抛出前自行撤销本次部分初始化，因为状态机不会对未成功进入的状态调用 Exit。Exit 实现也应把必要清理写成单次调用可完成的操作；Exit 抛出后不会重试。该约束避免二次生命周期异常遮盖最初根因。
 
 Update 异常同样原样传播，但不会改变 CurrentState 或把状态机标记为故障，因为 Update 不改变生命周期提交点。是否关闭所属实体或模拟分区由调用边界决定。
+
+Guard 在该次迁移的生命周期开始前执行。Guard 抛出的异常原样传播，当前调用尚未执行的 FIFO 请求会被清除。已经完成的切换保留，状态机可继续使用。
 
 ## Dispose 与所有权
 
@@ -100,6 +114,7 @@ Update 异常同样原样传播，但不会改变 CurrentState 或把状态机�
 - 状态机不限制 Godot 主线程，但实例不是线程安全的。Change、Tick、Dispose 必须由同一串行执行边界调用。
 - MMO 服务端可以让每个实体或模拟分区在所属逻辑线程串行驱动状态机；跨线程消息应先进入外部调度或命令队列，不直接并发调用状态机。
 - 普通 Change 和 Tick 不创建 FIFO 队列；只有生命周期回调首次请求嵌套切换时才延迟创建队列。切换上限检查只使用局部计数，不产生额外集合。
+- 准入只在切换尝试时调用。默认放行路径没有额外托管分配，业务重写的成本取决于自身检查。
 - Tick 不使用 LINQ、反射、字符串状态名或事件派发；无可更新当前状态时只执行类型检查。
 - 本模块不提供层级状态机、并行状态、状态栈、异步生命周期、计时器、网络复制、客户端预测、回滚或状态图编辑器。
 
@@ -107,13 +122,13 @@ Update 异常同样原样传播，但不会改变 CurrentState 或把状态机�
 
 ## 自动回归验证
 
-`Verification/Automated/StateMachineRegression.tscn` 验证未初始化状态、业务继承、首次进入、A 到 B 顺序、重复实例、Enter/Exit 嵌套 FIFO、可选 Tick、Dispose 幂等、Enter/Exit/Dispose 异常终止、队列清理、Update 异常传播，以及循环切换上限与故障后的单次清理。
+`Verification/Automated/StateMachineRegression.tscn` 验证未初始化状态、业务继承、首次进入、A 到 B 顺序、重复实例、Enter/Exit 嵌套 FIFO、可选 Tick、Dispose 幂等、Enter/Exit/Dispose 异常终止、队列清理、Update 异常传播，以及循环切换上限与故障后的单次清理。准入另覆盖同步允许与拒绝、首次和重复请求跳过、在 FIFO 执行时判断、拒绝跳过额度、阻止重入、异常后清理队列和重试。
 
 ```powershell
 & $env:GODOT_PATH --headless --path . Verification/Automated/StateMachineRegression.tscn
 ```
 
-当前已在项目声明的 Godot 4.7.2 Mono Headless 中完成 12/12 项验证。测试场景只作为 runner；被测状态机源码和测试状态均不依赖 Godot 类型。
+当前已在项目声明的 Godot 4.7.2 Mono Headless 中完成 15/15 项验证。测试场景只作为 runner；被测状态机源码和测试状态均不依赖 Godot 类型。
 
 `Verification/Package/verify_core_package.py` 会把无可选集成的核心目录复制到系统临时 Godot C# 项目，并在该干净项目中编译和执行 StateMachine 的业务继承、Change、Tick 与 Dispose 烟雾用例。`Verification/Package/test_release_package.py` 另外生成真实核心 ZIP，检查 StateMachine 必需源码全部位于发布文件集。
 

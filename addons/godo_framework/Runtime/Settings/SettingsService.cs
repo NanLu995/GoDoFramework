@@ -8,7 +8,7 @@ using Godot;
 namespace GoDo;
 
 /// <summary>管理跨平台用户设置的应用与持久化；所有改变运行时或磁盘状态的方法只能在 Godot 主线程调用。</summary>
-public sealed class SettingsService : ISettingsService
+public sealed partial class SettingsService : ISettingsService
 {
     private const string SettingsSlotName = "godo-settings";
     private static readonly SaveSlot SettingsSlot = SaveSlot.Create(SettingsSlotName);
@@ -27,7 +27,7 @@ public sealed class SettingsService : ISettingsService
     private bool _modulesReady;
     private bool _isShutdown;
 
-    /// <summary>使用自动检测的平台适配器创建设置服务。</summary>
+    /// <summary>使用自动检测的平台适配器创建设置服务。限时显示试用由 GoDoRuntime 组装的实例提供。</summary>
     /// <param name="audioService">接收音量设置的长期音频服务。</param>
     /// <param name="saveService">负责设置槽位持久化的存档服务。</param>
     /// <param name="localization">负责 Locale 校验、应用和变更通知的本地化服务。</param>
@@ -55,7 +55,8 @@ public sealed class SettingsService : ISettingsService
         LocalizationService localization,
         ISettingsPlatformAdapter platformAdapter,
         SaveSlot settingsSlot,
-        Func<string>? preferredLocaleProvider = null)
+        Func<string>? preferredLocaleProvider = null,
+        SchedulerService? scheduler = null)
     {
         _audioService = audioService ?? throw new ArgumentNullException(nameof(audioService));
         _saveService = saveService ?? throw new ArgumentNullException(nameof(saveService));
@@ -65,7 +66,15 @@ public sealed class SettingsService : ISettingsService
             throw new ArgumentException("设置槽位必须通过 SaveSlot.Create 创建。", nameof(settingsSlot));
         _settingsSlot = settingsSlot;
         _preferredLocaleProvider = preferredLocaleProvider ?? OS.GetLocaleLanguage;
+        _scheduler = scheduler;
         _current = CreateDefaultSnapshot();
+    }
+
+    internal SettingsService(IAudioService audioService, ISaveService saveService,
+        LocalizationService localization, SchedulerService scheduler)
+        : this(audioService, saveService, localization, SettingsPlatformAdapterFactory.Create(),
+            SettingsSlot, scheduler: scheduler)
+    {
     }
 
     /// <inheritdoc/>
@@ -113,6 +122,7 @@ public sealed class SettingsService : ISettingsService
     public SettingsLoadStatus LoadAndApply()
     {
         VerifyAvailable();
+        VerifyDisplayPreviewInactive();
         PrepareModules();
         _modulesReady = false;
         var failures = new List<SettingsModuleFailure>();
@@ -169,6 +179,7 @@ public sealed class SettingsService : ISettingsService
     public void ResetToDefaults()
     {
         VerifyAvailable();
+        VerifyDisplayPreviewInactive();
         PrepareModules();
         _modulesReady = false;
         ApplySnapshot(CreateDefaultSnapshot());
@@ -230,6 +241,7 @@ public sealed class SettingsService : ISettingsService
     public SettingsApplyResult SetWindowMode(SettingsWindowMode mode)
     {
         VerifyAvailable();
+        VerifyDisplayPreviewInactive();
         ValidateWindowMode(mode);
         SettingsApplyResult result = _platformAdapter.SetWindowMode(mode);
         if (result == SettingsApplyResult.Applied)
@@ -241,6 +253,7 @@ public sealed class SettingsService : ISettingsService
     public SettingsApplyResult SetResolution(Vector2I resolution)
     {
         VerifyAvailable();
+        VerifyDisplayPreviewInactive();
         ValidateResolution(resolution);
         SettingsApplyResult result = _platformAdapter.SetResolution(resolution.X, resolution.Y);
         if (result == SettingsApplyResult.Applied)
@@ -366,6 +379,7 @@ public sealed class SettingsService : ISettingsService
             return;
 
         _isShutdown = true;
+        RevertDisplayPreview();
         var failures = new List<SettingsModuleFailure>();
         for (int i = _modules.Count - 1; i >= 0; i--)
         {

@@ -35,6 +35,7 @@ Services.Unregister<ISceneService>(sceneService);
 
 - 只能按接口注册，具体类型注册会失败。
 - 同一接口不能重复注册；首版不提供隐式 Replace。
+- GoDoRuntime 在发布任何内置长期服务前检查所有内置接口，包括存档及迁移接口。内置接口与启动期间已有注册冲突时，框架报告接口并回滚启动。
 - `Unregister` 只有在实例引用与当前注册值完全相同时才成功。
 - GoDoRuntime 退出时统一清空注册表。
 
@@ -54,6 +55,8 @@ Services.Unregister<ISceneService>(sceneService);
 ```
 
 当前 runner 已通过 `dotnet build` 编译，并在项目声明的 Godot Mono Headless 版本中完成 6/6 项验证；成功退出码为 0，失败退出码为 1。
+
+Runtime 生命周期回归分别注入存档与迁移接口冲突，验证错误发生在框架服务发布之前，并验证清理后可重新启动。另用 UI 根挂载失败验证注册完成后的回滚。
 
 ## 常见误用
 

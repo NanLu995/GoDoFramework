@@ -121,7 +121,7 @@ public sealed partial class SchedulerVerificationPanel : PanelContainer
     {
         if (_pauseRequest is null)
         {
-            _pauseRequest = Demo3DFlowCoordinator.AcquirePause(GetTree());
+            _pauseRequest = Demo3DFlowCoordinator.AcquirePause(GetTree(), this);
         }
         else
         {

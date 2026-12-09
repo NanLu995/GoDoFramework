@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/procedure-recovery/index.md
-translation_source_hash: sha256:5f4e9203ec1780870a2114b246459d379a64d50485ef295e702b55b2305fc9ef
+translation_source_hash: sha256:50853a917730a900441e212f33ebdcdb4a5bb0c2c643cc570c9bbdc711e3091e
 ---
 
 # Organize Procedure Changes, Cleanup, and Failure Recovery
@@ -64,12 +64,14 @@ Exit cleans only UI, subscriptions, Scheduler Handles, CancellationTokens, and t
 
 GoDoRuntime shutdown does not invoke the current game Procedure's `ExitAsync`. The game must actively save critical data before its own exit boundary.
 
-## 3. Understand the two failure states
+## 3. Understand where the change failed
 
 Change exits the old flow, clears `Current`, then enters the new one:
 
 - Old Exit fails: the new flow is not entered and `Current` remains the old flow.
 - New Enter fails: the old flow already exited and `Current` is null.
+
+If two Procedures keep requesting each other on entry, a single chain completes at most 64 entries, including the initial one. The rejected change reports the `Requesting` phase, and `Current` is still the last Procedure that entered successfully. Check the `RequestChange` calls that formed the loop, then use `ChangeAsync` to enter an explicit recovery flow once the loop is fixed.
 
 An unprocessed `RequestChange` created inside a failing boundary is discarded. It cannot run unexpectedly after a later recovery succeeds.
 

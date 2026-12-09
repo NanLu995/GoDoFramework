@@ -62,7 +62,7 @@ public sealed partial class UiService : Node
 #endif
                 TView view = service.TakeCachedOrInstantiate<TView>(request.Id, entry);
                 Commit(service, request, cancellation, view);
-                service.RegisterConfiguredView(view, request.Id, entry);
+                service.RegisterConfiguredView(view, request.Id, entry, out _);
 #if DEBUG
                 service._debug.RecordOpenSuccess(request.Id, request.Key, request.Layer, cancellation);
 #endif
@@ -100,7 +100,7 @@ public sealed partial class UiService : Node
             {
                 TView view = await LoadAndMountAsync(service, request, operation, cancellation, sceneVersion);
                 if (request.Id.IsValid)
-                    service.RegisterConfiguredView(view, request.Id, service._config.Get(request.Id));
+                    service.RegisterConfiguredView(view, request.Id, service._config.Get(request.Id), out _);
 
 #if DEBUG
                 service._debug.RecordOpenSuccess(request.Id, request.Key, request.Layer, cancellation);

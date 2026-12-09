@@ -10,7 +10,7 @@ namespace GoDo;
 /// </summary>
 public interface IPoolable
 {
-    /// <summary>节点加入目标父节点后调用。</summary>
+    /// <summary>节点加入目标父节点后调用。回调成功返回后，Pool 才登记节点为活动租借。</summary>
     void OnAcquire();
 
     /// <summary>节点从场景树移除前调用。</summary>

@@ -79,6 +79,8 @@ GD.Print(ReferenceEquals(session, current)); // True
 
 同一接口重复注册会抛出 `InvalidOperationException`，按具体类型注册会抛出 `ArgumentException`；注册表不会隐式替换已有实例。测试需要临时替换时，应先用原实例注销，结束后恢复原注册，避免污染后续用例。
 
+游戏自己的长期服务使用游戏定义的接口。若在框架启动期间提前占用了内置接口，GoDoRuntime 会在发布长期服务前报告冲突。查看启动异常里的接口名，移除重复接线后重新运行项目。
+
 注销必须传入注册时的同一个实例：
 
 ```csharp
@@ -208,6 +210,20 @@ EventChannel.Bind<PlayerDiedEvent>(hudNode, OnHud, priority: 0);
 
 不要为了“解耦”把每个方法调用都变成全局事件。事件越多，调用来源和执行顺序越难追踪。
 
+## 8. 让晚打开的界面取得当前值
+
+如果同一关卡中可以关闭并重新打开 HUD，由关卡持有进度并向 HUD 传入 `IReadOnlyObservableValue<int>`。在 HUD 的 `_Ready()` 中保存 `progress.Subscribe(RenderProgress)` 返回的句柄，在 `_ExitTree()` 释放。假设进度已经是 1，HUD 打开时立即收到 1，等所有者更新 `Value` 后才继续刷新。业务输入负责修改进度，渲染回调读取并显示进度。
+
+参见 <xref:GoDo.ObservableValue%601> 和 <xref:GoDo.IReadOnlyObservableValue%601>。
+
+## 9. 在后台工作完成后更新界面
+
+启动时先在 Godot 主线程取得 Runtime，并等待它就绪。纯 .NET 的后台工作完成后，调用 `await runtime.InvokeOnMainThreadAsync(ApplyResult, cancellationToken)`。把更新 Godot 控件或发送框架通知的同步操作写在 `ApplyResult` 中。等待返回表示动作已结束，回调异常会由等待方收到。
+
+例如，打开页面后启动一个读取服务端数据的请求。关闭页面时取消该页面的令牌，仍在排队的界面更新会跳过。更新已经开始时，投递任务会等待它执行结束。Runtime 停止时会取消仍在排队的更新。
+
+参见 <xref:GoDo.GoDoRuntime.InvokeOnMainThreadAsync*>。
+
 ## 常见错误
 
 - `Get<T>()` 报服务缺失：GoDoRuntime 未正确启用、调用早于初始化，或查询了没有注册的接口。
@@ -216,7 +232,7 @@ EventChannel.Bind<PlayerDiedEvent>(hudNode, OnHud, priority: 0);
 - `Bind` 没有生效：调用时 Node 尚未进入场景树。
 - `Once` 永久占用：事件未发生，且所有者没有用 EventScope 或 `Off` 清理。
 - 事件处理顺序变得脆弱：业务流程依赖多个监听者副作用，应改为直接调用或由 Procedure 协调。
-- 后台任务直接 Emit：EventChannel 仅允许 Godot 主线程，先切回主线程边界。
+- 后台任务完成后，先回到 Godot 主线程再派发、注册或解绑。Debug 和 Release 都会抛出 `InvalidOperationException`，拒绝的调用不会执行回调或修改订阅。手动解绑和 `EventScope.Dispose()` 要在 Runtime 停止前完成。
 
 精确接口可查询 <xref:GoDo.Services>、<xref:GoDo.IEventMessage>、<xref:GoDo.EventChannel> 和 <xref:GoDo.EventScope>。
 

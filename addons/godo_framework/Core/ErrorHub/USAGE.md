@@ -110,7 +110,7 @@ ErrorHub.RemoveReporter(reporter);
 
 - Reporter 按实例引用去重和移除。
 - Reporter 在错误分发调用栈上同步执行，禁止 `.Wait()`、`.Result` 或同步网络请求。
-- GoDoRuntime Shutdown 会清理监听者，并 Dispose 仍在注册且实现 `IDisposable` 的 Reporter。
+- GoDoRuntime 关闭时会先分发已接收的报告，再清理监听者，并释放仍已注册且实现 `IDisposable` 的 Reporter。关闭开始后调用 `AddReporter` 会抛出 `InvalidOperationException`，下一个 Runtime 启动后可重新注册。
 - `RemoteErrorReporterTemplate` 只是扩展骨架，不是生产可用的远程上报实现。
 
 ## 后台线程与队列
@@ -122,6 +122,8 @@ ErrorHub.RemoveReporter(reporter);
 
 上述后台队列以 GoDoRuntime 已经进入场景树并记录主线程为前提。初始化之前调用 ErrorHub 会在调用线程同步分发，不提供启动前的后台线程安全保证；启动阶段的后台工作应等 Runtime 就绪后再上报，或先由调用方保存结果并回到主线程处理。
 
+ErrorHub 开始关闭时停止接收新报告，再从主线程分发已入队的报告。关闭期间和关闭后的 Fatal 仍同步写到标准错误流。新 Warning 和 Error 会丢弃，直到下一个 Runtime 启动。关闭仍需等待已接收报告的回调与 Reporter 释放，因此 Reporter 的回调和释放都应快速结束。
+
 GoDoRuntime 默认注册本地滚动文件 Reporter，将 Warning、Error 与 Fatal 写入 `user://logs`。其磁盘 I/O 使用独立的 2048 条有界后台队列；文件写入失败不会递归调用 ErrorHub，运行时只输出一次降级警告。
 
 ## GoDoRuntime 兜底
@@ -132,13 +134,13 @@ GoDoRuntime 将 `AppDomain.UnhandledException` 以 `Fatal` 上报，将 .NET 触
 
 CoreProbe 验证输出适配器异常时的标准错误降级及后续监听通知。Godot 项目通过 GoDoRuntime 接入引擎控制台。
 
-`Verification/Automated/ErrorHubRegression.tscn` 验证最低等级过滤、结构化异常报告、嵌套与聚合异常诊断、Reporter 引用去重与移除、OnError 与 Reporter 异常隔离、递归上报降级、Fatal 只上报不主动退出，以及后台队列满汇总。runner 会恢复原始 `MinLevel` 并对称移除自己的监听者和 Reporter，不调用全局 Shutdown。
+`Verification/Automated/ErrorHubRegression.tscn` 验证等级过滤、异常结构、监听者与 Reporter 隔离、递归降级、Fatal 行为及后台队列满汇总。关闭用例使用独立管线，验证后台继续生产时仍只分发已接收报告、迟到的 Fatal 输出、重复关闭和重启。
 
 ```powershell
 & $env:GODOT_PATH --headless --path . Verification/Automated/ErrorHubRegression.tscn
 ```
 
-Debug runner 包含 9 项验证，Release runner 包含 8 项；成功退出码为 0，失败退出码为 1。测试会刻意产生 Warning、Error、Fatal 和降级隔离日志，以断言结果与进程退出码判断成功。
+Debug runner 包含 10 项验证，Release runner 包含 9 项。成功退出码为 0，失败退出码为 1。测试会刻意产生 Warning、Error、Fatal 和降级隔离日志。
 
 ## 常见误用
 

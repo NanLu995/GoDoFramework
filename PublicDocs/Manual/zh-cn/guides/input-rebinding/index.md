@@ -95,6 +95,24 @@ ShowConflictDialog(binding, candidate, conflicts);
 
 Candidate 只能交回创建它的同一后端，不持久化、不跨会话保存，也不尝试读取内部 GUIDE 对象。
 
+### 确认后交换两个绑定
+
+当新键已经被另一个动作占用时，支持 <xref:GoDo.IInputRebindingSwap> 的后端可以提供预览。用 `Target` 和 `Conflicting` 显示两个槽位的当前键，等待玩家确认后再应用。
+
+```csharp
+if (rebinding is IInputRebindingSwap swaps &&
+    swaps.PrepareSwap(bindingId, candidate) is { } preview &&
+    await ConfirmSwapAsync(preview.Target, preview.Conflicting))
+{
+    if (swaps.TryApplySwap(preview))
+        RefreshBindings();
+    else
+        ShowMessage("当前无法交换，请重新捕获。");
+}
+```
+
+例如跳跃是 `J`、确认是 `Space` 时，选中跳跃并捕获 `Space`，确认交换后，跳跃变为 `Space`，确认变为 `J`。需要下次启动继续使用时，再调用持久化服务保存。存在多个冲突、反向冲突或设备与值类型不兼容时，GUIDE 不会生成预览。
+
 ## 5. 应用与恢复默认
 
 ```csharp

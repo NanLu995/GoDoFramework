@@ -167,6 +167,22 @@ public interface IAudioService
         ResourceKey key,
         SfxPlaybackOptions options);
 
+    /// <summary>播放受控非空间音效，并在指定节点离开场景树时结束该次播放或放弃其待加载名额。</summary>
+    /// <param name="key">AudioStream 资源键。</param>
+    /// <param name="options">逐次参数、优先级与并发限制。</param>
+    /// <param name="owner">当前在场景树中且未等待释放的节点。</param>
+    /// <returns>准入或启动结果。节点离开后，已返回的播放句柄随该次播放失效。</returns>
+    /// <remarks>在 Godot 主线程调用。放弃后的共享资源加载仍可为其他请求完成。</remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="owner"/> 为 <see langword="null"/>。</exception>
+    /// <exception cref="ArgumentException"><paramref name="owner"/> 已释放、未入树或正在等待释放。</exception>
+    /// <exception cref="ArgumentOutOfRangeException">选项中的音量、音高、优先级或同资源上限无效。</exception>
+    /// <exception cref="OperationCanceledException">播放开始前节点离树、已排队释放、调用了 StopAllSfx 或服务退出。</exception>
+    /// <exception cref="AudioPlaybackException">资源加载或播放准备失败。</exception>
+    /// <exception cref="InvalidOperationException">当前线程或音频服务状态无效。</exception>
+    /// <exception cref="NotSupportedException">当前音频服务实现未提供节点绑定。</exception>
+    Task<SfxPlaybackResult> PlaySfxAsync(ResourceKey key, SfxPlaybackOptions options, Node owner) =>
+        throw new NotSupportedException("当前音频服务不支持节点绑定的 SFX 播放。");
+
     /// <summary>
     /// 通过 ResourceHub 提前准备一个 SFX AudioStream，不建立第二套缓存，也不占用 Voice 容量。
     /// </summary>

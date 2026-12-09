@@ -151,7 +151,7 @@ public sealed partial class GodotCameraRig : CameraRig
 }
 ```
 
-把脚本挂到场景节点，配置 `RigId` 和 `BackendCamera`。`CameraRig` 会在 `_Ready()` 后自动注册，并在退出场景树时按实例注销；派生类不要自行重复注册。更复杂的摄像机插件也采用相同边界：在 `OnRigReady()` 验证后端引用，在激活和停用方法中只调用该插件的切换 API。
+把脚本挂到场景节点，配置 `RigId` 和 `BackendCamera`。`CameraRig` 每次入树会自动注册，退树时按实例注销。复用同一个节点时，重新入树后可再次调用 `ActivatePrimary`。自定义适配器在 `OnRigReady()` 验证后端引用，在 `OnRigExitTree()` 清理本次入树建立的引用或订阅。
 
 ## 场景切换时的注意事项
 

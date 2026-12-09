@@ -53,6 +53,9 @@ public sealed partial class AudioServiceRegression : Node
             await RunAsync("SFX 容量与 StopAll", VerifySfxCapacityAndStopAll);
             await RunAsync("SFX 逐次参数与池重置", VerifySfxPlaybackParameters);
             await RunAsync("SFX 句柄与突发准入", VerifyControlledSfxAdmission);
+            await RunAsync("绑定 SFX 在待加载和活动阶段退树", VerifyOwnedSfxLifecycle);
+            await RunAsync("绑定 SFX 自然结束、停止和失败解绑", VerifyOwnedSfxCleanup);
+            await RunAsync("绑定 SFX 抢占解绑与 Voice 复用", VerifyOwnedSfxPreemption);
             await RunAsync("SFX 资源准备与 Voice 预热", VerifySfxPreparationAndPrewarm);
             await RunAsync("3D SFX 位置参数与池复用", VerifySfx3DPlaybackAndPrewarm);
             await RunAsync("3D SFX 句柄与突发准入", VerifyControlledSfx3DAdmission);
@@ -66,7 +69,7 @@ public sealed partial class AudioServiceRegression : Node
             await ToSignal(
                 GetTree().CreateTimer(0.2),
                 SceneTreeTimer.SignalName.Timeout);
-            GD.Print($"[AudioServiceRegression] PASS ({_passed}/19)");
+            GD.Print($"[AudioServiceRegression] PASS ({_passed}/22)");
             GetTree().Quit(0);
         }
         catch (Exception exception)
@@ -608,6 +611,119 @@ public sealed partial class AudioServiceRegression : Node
                 service.QueueFree();
         }
     }
+
+    private async Task VerifyOwnedSfxLifecycle()
+    {
+        AudioService service = CreateIsolatedAudioService(2);
+        IAudioService audio = service;
+        var owner = new Node();
+        var options = new SfxPlaybackOptions(1f, maxConcurrentPerKey: 1);
+        try
+        {
+            await AssertThrowsAsync<ArgumentException>(
+                () => audio.PlaySfxAsync(AudioKey, options, owner), "未入树的音效所属节点未被拒绝");
+            AddChild(owner);
+            Task<SfxPlaybackResult> pending = audio.PlaySfxAsync(AudioKey, options, owner);
+            AssertEqual(1, audio.PendingSfxCount, "绑定请求没有进入待加载阶段");
+            RemoveChild(owner);
+            AssertEqual(0, audio.PendingSfxCount, "节点退树未立即释放待加载容量");
+            AssertEqual(0, OwnerSubscriberCount(owner), "待加载退树后仍订阅节点退出");
+
+            AddChild(owner);
+            SfxPlaybackResult replacement = await audio.PlaySfxAsync(AudioKey, options, owner);
+            await AssertThrowsAsync<OperationCanceledException>(
+                () => pending, "已取消请求在所属节点重入后恢复播放");
+            Assert(replacement.Started, "原请求取消后同资源容量不可复用");
+            SfxPlaybackResult global = await audio.PlaySfxAsync(AlternateAudioKey, new SfxPlaybackOptions());
+            Assert(global.Started, "无绑定的循环音效未播放");
+
+            RemoveChild(owner);
+            Assert(!audio.IsSfxPlaying(replacement.Handle), "节点退树未停止绑定的活动音效");
+            Assert(audio.IsSfxPlaying(global.Handle), "节点退树停止了无绑定的音效");
+            AssertEqual(1, audio.ActiveSfxCount, "节点退树未只回收指定 Voice");
+            AssertEqual(0, OwnerSubscriberCount(owner), "活动音效退树后仍订阅节点退出");
+        }
+        finally
+        {
+            owner.Free();
+            service.Free();
+        }
+    }
+
+    private async Task VerifyOwnedSfxCleanup()
+    {
+        AudioService service = CreateIsolatedAudioService(2);
+        var owner = new Node();
+        AddChild(owner);
+        try
+        {
+            SfxPlaybackResult natural = await service.PlaySfxAsync(OneShotAudioKey, default, owner);
+            Assert(natural.Started, "绑定单次音效未启动");
+            await WaitUntilAsync(() => !service.IsSfxPlaying(natural.Handle), "绑定音效没有自然结束");
+            AssertEqual(0, OwnerSubscriberCount(owner), "自然结束后仍订阅节点退出");
+
+            SfxPlaybackResult manual = await service.PlaySfxAsync(AudioKey, default, owner);
+            Assert(service.TryStopSfx(manual.Handle), "手动停止绑定音效失败");
+            AssertEqual(0, OwnerSubscriberCount(owner), "手动停止后仍订阅节点退出");
+
+            await AssertThrowsAsync<AudioPlaybackException>(
+                () => service.PlaySfxAsync(MissingKey, default, owner), "绑定音效未报告资源加载失败");
+            AssertEqual(0, OwnerSubscriberCount(owner), "资源失败后仍订阅节点退出");
+
+            SfxPlaybackResult active = await service.PlaySfxAsync(AudioKey, default, owner);
+            Assert(active.Started, "StopAll 前的绑定音效未启动");
+            Task<SfxPlaybackResult> pending = service.PlaySfxAsync(AlternateAudioKey, default, owner);
+            AssertEqual(2, OwnerSubscriberCount(owner), "活动和待加载请求未同时绑定");
+            service.StopAllSfx();
+            AssertEqual(0, OwnerSubscriberCount(owner), "StopAll 未解绑活动和待加载请求");
+            await AssertThrowsAsync<OperationCanceledException>(() => pending, "StopAll 后待加载请求未取消");
+            AssertEqual(0, service.ActiveSfxCount, "StopAll 后仍有播放");
+        }
+        finally
+        {
+            owner.Free();
+            service.Free();
+        }
+    }
+
+    private async Task VerifyOwnedSfxPreemption()
+    {
+        AudioService service = CreateIsolatedAudioService(1);
+        var owner = new Node();
+        AddChild(owner);
+        var low = new SfxPlaybackOptions(1f, priority: SfxPriority.Low);
+        var critical = new SfxPlaybackOptions(1f, priority: SfxPriority.Critical, allowStealLowerPriority: true);
+
+        try
+        {
+            Task<SfxPlaybackResult> pending = service.PlaySfxAsync(AudioKey, low, owner);
+            AssertEqual(1, service.PendingSfxCount, "抢占前没有待加载请求");
+            Task<SfxPlaybackResult> preempting = service.PlaySfxAsync(AlternateAudioKey, critical);
+            AssertEqual(0, OwnerSubscriberCount(owner), "抢占待加载请求时没有立即解绑");
+            RemoveChild(owner);
+            AssertEqual(SfxPlaybackStatus.PreemptedBeforeStart, (await pending).Status, "退树改变了已确定的抢占结果");
+            Assert((await preempting).Started, "抢占待加载请求后未播放");
+            service.StopAllSfx();
+
+            AddChild(owner);
+            SfxPlaybackResult bound = await service.PlaySfxAsync(AudioKey, low, owner);
+            Node root = service.GetNode("SfxRoot");
+            Node voice = root.GetChild(0);
+            SfxPlaybackResult unbound = await service.PlaySfxAsync(AlternateAudioKey, critical);
+            Assert(unbound.Started && !service.IsSfxPlaying(bound.Handle), "未抢占绑定的活动 Voice");
+            Assert(ReferenceEquals(voice, root.GetChild(0)), "回归未使用同一 Voice 验证解绑");
+            AssertEqual(0, OwnerSubscriberCount(owner), "抢占活动 Voice 后仍订阅旧节点退出");
+            RemoveChild(owner);
+            Assert(service.IsSfxPlaying(unbound.Handle), "旧节点退树错误停止了复用的 Voice");
+        }
+        finally
+        {
+            owner.Free();
+            service.Free();
+        }
+    }
+
+    private static int OwnerSubscriberCount(Node owner) => owner.GetSignalConnectionList(Node.SignalName.TreeExited).Count;
 
     private async Task VerifySfxPreparationAndPrewarm()
     {

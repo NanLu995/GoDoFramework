@@ -16,6 +16,17 @@
 
 平台能力、保存、音量和语言联动见[Save、Settings 与 Localization 工作流](../save-settings-localization/index.md)。
 
+## 让玩家先试用 Windows 显示设置
+
+点击“应用”时，把可见的设置页传给 `BeginDisplayPreview`，同时传入窗口模式和窗口尺寸。返回值为 `null` 时，当前环境不支持试用。试用成功后，用 `RemainingSeconds` 显示倒计时，让玩家选择“保留”或“还原”。
+
+```csharp
+var preview = settings.BeginDisplayPreview(
+    settingsPage, SettingsWindowMode.Borderless, new Vector2I(1600, 900));
+```
+
+玩家选“保留”时，调用 `preview.Confirm()`，返回 `true` 后再调用 `settings.Save()`。选择“还原”时调用 `preview.Cancel()`。若玩家看不到确认按钮，超时后会尝试恢复先前的窗口状态，游戏暂停时也会计时。设置页隐藏或离开场景树时同样会回退。全屏会铺满当前显示器，所选窗口尺寸留给之后的窗口模式。应用失败时向玩家提示并刷新页面显示值。
+
 ## 能力全景图
 
 <div class="godo-capability-list">

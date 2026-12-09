@@ -155,7 +155,7 @@ public partial class BatchMovementDemo : Node
 ```csharp
 public void SetSimulationPaused(bool paused)
 {
-    if (_host is not null)
+    if (_host is { IsInitialized: true, IsFaulted: false })
         _host.IsRunning = !paused;
 }
 ```
@@ -181,6 +181,10 @@ public void SetSimulationPaused(bool paused)
 ### 场景运行但 System 没有执行
 
 确认已经在注册 System 和实体后设置 `host.IsRunning = true`，并确认当前场景树没有因暂停策略阻止该节点处理。
+
+### 宿主显示“故障停机”
+
+如果 `host.IsFaulted` 为 `true`，先查看 Godot 输出中的首次系统异常。此时宿主停止帧更新，仍可检查当前 World 的实体和组件。如果异常发生在一次更新中途，部分数据可能已经发生变化。修复后重新进入场景并初始化新的 World，再显式启动。直接将故障 World 的 `IsRunning` 设为 `true` 会抛出 `InvalidOperationException`。
 
 ### 在 `_Ready()` 中修改 `UpdatePhase` 抛出异常
 

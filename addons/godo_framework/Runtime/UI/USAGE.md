@@ -112,7 +112,7 @@ ui.CloseTo(SettingsId);         // 保留目标，关闭其显示顺序之上的
 
 `GetOpenCount` 返回指定 Id 的实例数；`TryGetTop(UiLayer, ...)` 返回指定层的顶部或最后打开实例。`Close(Control)` 用于必须成功的所有权路径，目标无效或顺序非法时抛出异常；`TryClose(Control)` 适合允许目标已关闭的清理路径。
 
-Procedure 或其他明确生命周期的所有者可使用 `OpenScoped<TView>` 获得 `UiScope<TView>`，并把 Scope 登记到 `ProcedureContext.RegisterCleanup`。Scope 只能在 Godot 主线程释放，释放时通过 `TryClose` 幂等关闭该实例；它不提供终结器，也不改变 View/Modal 的顶部关闭约束。
+Procedure 或其他明确生命周期的所有者可使用 `OpenScoped<TView>` 获得 `UiScope<TView>`，并把 Scope 登记到 `ProcedureContext.RegisterCleanup`。Scope 只能在 Godot 主线程释放，可安全重复调用。GoDo 的 `UiService` 为每次按 UiId 打开分配独立的内部标识。缓存节点关闭并重新打开后，释放旧 Scope 只结束旧所有权，新打开的界面仍由自己的所有者关闭。自定义 `IUiService` 实现沿用通过 `TryClose(Control)` 关闭的接口契约。
 
 ```csharp
 UiScope<GameplayHud> hud = ui.OpenScoped<GameplayHud>(GameplayHudId);
@@ -152,7 +152,7 @@ View 与 Modal 必须按顶部顺序逐个关闭。`CloseAll` 和 `CloseTo` 会�
 ## 验证
 
 - `dotnet build GoDoFramework.csproj -c Debug --no-restore`：验证 C# API、Godot 绑定和场景资源引用；
-- `Verification/Automated/UiServiceRegression.tscn`：验证四层打开/关闭、UiConfig、查询与批量关闭、`CloseTo`、异步取消、场景清理、焦点、复用、失败回滚，以及 Debug 打开请求的实例/静态/未知来源、独立行、存活时间、即时移除和 64 条上限；
+- `Verification/Automated/UiServiceRegression.tscn`：验证四层打开/关闭、UiConfig、查询与批量关闭、`CloseTo`、异步取消、场景清理、焦点、复用、失败回滚，以及旧 Scope 释放后新打开的界面和缓存状态。Debug 还验证打开请求的实例/静态/未知来源、独立行、存活时间、即时移除和 64 条上限。
 - `Verification/Automated/UiConfigEditorControllerRegression.gd`：验证编辑器配置发现、校验，以及条目新增、编辑、删除后的磁盘重载持久化；
 - `Verification/Automated/DebuggerOverlayRegression.tscn`：验证 UI 实例、缓存和打开中请求的来源、存活时间及只读诊断；
 - `Verification/Performance/UiFirstOpenBenchmark.tscn`：记录首开、首次入树、首帧和缓存重开成本，不把单机测量值承诺为跨平台预算；

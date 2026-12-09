@@ -8,9 +8,9 @@ internal static class SettingsPlatformAdapterFactory
 {
     public static ISettingsPlatformAdapter Create()
     {
-        if (OS.HasFeature("headless"))
+        if (DisplayServer.GetName() == "headless")
         {
-            ErrorHub.Warn("Settings", "检测到 headless 运行环境，仅启用通用设置能力。");
+            ErrorHub.Warn("检测到 headless 运行环境，仅启用通用设置能力。", "Settings");
             return new CommonSettingsPlatformAdapter(SettingsPlatform.CommonOnly);
         }
 

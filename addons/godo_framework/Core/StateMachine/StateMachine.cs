@@ -19,6 +19,7 @@ public class StateMachine<TContext, TState> : IDisposable
     private Exception? _failure;
     private bool _currentStateNeedsExit;
     private bool _isProcessing;
+    private bool _isEvaluatingGuard;
 
     /// <summary>未显式指定时，单次 <see cref="Change"/> 允许完成的最大实际状态切换数。</summary>
     public const int DefaultMaxTransitionsPerChange = 64;
@@ -63,11 +64,14 @@ public class StateMachine<TContext, TState> : IDisposable
     /// <para>固定顺序为旧状态 Exit、更新 <see cref="CurrentState"/>、新状态 Enter。</para>
     /// </summary>
     /// <param name="nextState">目标状态实例。</param>
-    /// <returns>请求已完成、已排队或因目标已经是当前实例而被忽略。</returns>
+    /// <returns>请求已完成、已排队、因目标已经是当前实例而被忽略，或被 <see cref="CanTransition"/> 拒绝。</returns>
     /// <exception cref="ArgumentNullException"><paramref name="nextState"/> 为 <see langword="null"/>。</exception>
-    /// <exception cref="InvalidOperationException">状态机已关闭或此前已因生命周期异常终止。</exception>
+    /// <exception cref="InvalidOperationException">状态机已关闭、此前已因生命周期异常终止，或在准入判断中重入。</exception>
     /// <exception cref="StateMachineTransitionLimitException">FIFO 切换链在本次调用中尝试超过 <see cref="MaxTransitionsPerChange"/>。</exception>
-    /// <remarks>Enter、Exit 或切换上限异常会原样传播，并使状态机永久进入终止故障状态。</remarks>
+    /// <remarks>
+    /// Enter、Exit 或切换上限异常会原样传播，并使状态机永久进入终止故障状态。
+    /// 准入判断的异常会原样传播并清除尚未执行的请求。先前已完成的切换保留，状态机仍可使用。
+    /// </remarks>
     public StateChangeResult Change(TState nextState)
     {
         ArgumentNullException.ThrowIfNull(nextState);
@@ -82,13 +86,23 @@ public class StateMachine<TContext, TState> : IDisposable
             return StateChangeResult.Queued;
         }
 
-        ProcessChanges(nextState);
-        return StateChangeResult.Changed;
+        return ProcessChanges(nextState);
     }
+
+    /// <summary>在当前状态退出之前，判断是否允许切换到另一实例。</summary>
+    /// <param name="context">状态机的共享业务上下文。</param>
+    /// <param name="currentState">本次切换实际执行时已经激活的状态。</param>
+    /// <param name="nextState">即将进入的目标实例。</param>
+    /// <returns>允许时为 <see langword="true"/>，拒绝时为 <see langword="false"/>。默认允许。</returns>
+    /// <remarks>
+    /// 首次进入和同一实例请求不执行此判断。排队请求在轮到执行时才检查。
+    /// 重写应只读取状态与上下文。调用 <see cref="Change"/>、<see cref="Tick"/> 或 <see cref="Dispose"/> 会抛出 <see cref="InvalidOperationException"/>。
+    /// </remarks>
+    protected virtual bool CanTransition(TContext context, TState currentState, TState nextState) => true;
 
     /// <summary>更新实现 <see cref="IUpdatableState{TContext}"/> 的当前状态；未初始化或当前状态不可更新时不执行任何操作。</summary>
     /// <param name="deltaSeconds">原样传递给状态的更新时间间隔（秒）。</param>
-    /// <exception cref="InvalidOperationException">状态机已关闭或此前已因生命周期异常终止。</exception>
+    /// <exception cref="InvalidOperationException">状态机已关闭、此前已因生命周期异常终止，或在准入判断中重入。</exception>
     /// <remarks>Update 异常原样传播，但不会改变状态机生命周期状态。</remarks>
     public void Tick(double deltaSeconds)
     {
@@ -101,14 +115,14 @@ public class StateMachine<TContext, TState> : IDisposable
     /// 退出当前已成功进入的状态并永久关闭状态机。
     /// <para>重复调用没有副作用。故障状态不会重试失败或未完成的生命周期回调。</para>
     /// </summary>
-    /// <exception cref="InvalidOperationException">从 Enter 或 Exit 回调中重入关闭状态机。</exception>
+    /// <exception cref="InvalidOperationException">从 Enter、Exit 或准入判断中重入关闭状态机。</exception>
     /// <remarks>正常关闭时 Exit 异常原样传播，但状态机仍保持已关闭且不会重试 Exit。</remarks>
     public void Dispose()
     {
         if (IsDisposed)
             return;
         if (_isProcessing)
-            throw new InvalidOperationException("不能从状态生命周期回调中关闭状态机。");
+            throw new InvalidOperationException("不能在状态切换期间关闭状态机。");
 
         IsDisposed = true;
         _pendingStates?.Clear();
@@ -136,7 +150,7 @@ public class StateMachine<TContext, TState> : IDisposable
         }
     }
 
-    private void ProcessChanges(TState firstState)
+    private StateChangeResult ProcessChanges(TState firstState)
     {
         _isProcessing = true;
         TState nextState = firstState;
@@ -145,7 +159,9 @@ public class StateMachine<TContext, TState> : IDisposable
         {
             while (true)
             {
-                if (!ReferenceEquals(CurrentState, nextState))
+                TState? currentState = CurrentState;
+                if (!ReferenceEquals(currentState, nextState) &&
+                    (currentState is null || EvaluateGuard(currentState, nextState)))
                 {
                     if (completedTransitions >= MaxTransitionsPerChange)
                     {
@@ -160,7 +176,7 @@ public class StateMachine<TContext, TState> : IDisposable
                 }
 
                 if (_pendingStates is null || _pendingStates.Count == 0)
-                    return;
+                    return completedTransitions == 0 ? StateChangeResult.Rejected : StateChangeResult.Changed;
 
                 nextState = _pendingStates.Dequeue();
             }
@@ -173,6 +189,19 @@ public class StateMachine<TContext, TState> : IDisposable
         finally
         {
             _isProcessing = false;
+        }
+    }
+
+    private bool EvaluateGuard(TState currentState, TState nextState)
+    {
+        _isEvaluatingGuard = true;
+        try
+        {
+            return CanTransition(_context, currentState, nextState);
+        }
+        finally
+        {
+            _isEvaluatingGuard = false;
         }
     }
 
@@ -209,6 +238,8 @@ public class StateMachine<TContext, TState> : IDisposable
 
     private void EnsureOperational()
     {
+        if (_isEvaluatingGuard)
+            throw new InvalidOperationException("不能在状态切换的准入判断中修改状态机。");
         if (IsDisposed)
             throw new ObjectDisposedException(GetType().FullName);
         if (_failure is not null)

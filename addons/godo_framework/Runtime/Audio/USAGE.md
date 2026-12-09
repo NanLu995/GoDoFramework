@@ -4,7 +4,7 @@
 
 AudioService 是业务层统一播放非空间 BGM、非空间/3D 空间 SFX 和管理分组音量的长期服务。资源统一通过 ResourceHub 加载，业务层通过 `Services.Get<IAudioService>()` 获取接口，不查找 Autoload 节点，也不自行维护播放器池。
 
-当前实现由 GoDoRuntime 持有，使用双路 BGM 播放器、`NodePool<SfxVoice>` 和独立的 `NodePool<Sfx3DVoice>`；主场景切换不会中断音频。双播放器只在 BGM 交叉淡化期间同时工作，不承担任意多轨混音。
+当前实现由 GoDoRuntime 持有，使用双路 BGM 播放器、`NodePool<SfxVoice>` 和独立的 `NodePool<Sfx3DVoice>`。默认播放可跨主场景，受控的非空间 SFX 可绑定节点生命周期。双播放器只在 BGM 交叉淡化期间同时工作，不承担任意多轨混音。
 
 ## 快速上手
 
@@ -89,7 +89,21 @@ audio.ResumeBgm();
 - `PendingSfxCount`、`RejectedSfxCount` 与 `PreemptedSfxCount` 用于观察突发准入；后两者从服务初始化起累计，StopAll 不重置。
 - 自然播放结束通过 `Finished` 自动归还 NodePool。
 - `StopAllSfx` 主动归还全部 Voice、立即释放待加载请求预占的逻辑容量，并让旧等待方在底层加载完成后以 `OperationCanceledException` 结束。
-- 循环 AudioStream 不会自然触发 Finished，必须由调用方 StopAll 或让服务退出。
+- 循环 AudioStream 不会自然触发 Finished。可绑定节点生命周期，或通过句柄、StopAll 或服务退树结束。
+
+### 绑定非空间音效的生命周期
+
+```csharp
+SfxPlaybackResult alarm = await audio.PlaySfxAsync(
+    alarmLoopKey,
+    new SfxPlaybackOptions(maxConcurrentPerKey: 1, volumeLinear: 1f),
+    levelRoot);
+```
+
+- 所属节点须已入树且未等待释放。退树立即归还本次活动 Voice 或释放待加载容量，原句柄随之失效。节点再次入树后，可发起新的播放。
+- 如果退树发生于播放开始前，旧请求在共享加载完成后以 `OperationCanceledException` 结束；共享资源仍可用于其他等待者。已抢占的请求保留 `PreemptedBeforeStart` 结果。
+- 自然结束、手动停止、抢占、加载失败、StopAll 和服务关闭都会解除订阅。绑定按播放 ID 管理，退树信号只影响该次播放。
+- 可选绑定使用节点信号。每条有效绑定有一次注册和解除，活动与待加载的绑定总数受现有 Voice 容量限制。
 
 ## 3D SFX 语义
 
@@ -137,7 +151,7 @@ CoreProbe 可在纯 .NET 下验证 SFX 的资源键限额和高优先级抢占�
 - BGM 过渡不是高频调用；每次请求会创建异步等待状态和一个绑定 AudioService 生命周期的 Tween，空闲时不执行逐帧更新。
 - 跟随位置只在存在活动跟随 Voice 时由 `_PhysicsProcess` 更新；最后一个跟随停止后立即关闭物理处理。热路径只遍历受 `MaxFollowingSfx3DVoices` 限制的预分配容器，不创建 List/数组、不使用 LINQ，也不扫描静态 3D Voice。
 - Debug 构建可在 Debugger 的 `运行时 / Audio` 页面只读查看 BGM 状态与资源键，以及非空间/3D SFX 各自的活跃、等待、已准备、容量、跟随数量、累计拒绝和抢占。框架内置 AudioService 还会为当前 Play/Crossfade/FadeOut 请求显示从创建开始的单调存活时间；Stop、完成、取消或替代后立即移除。每个活动请求仅额外保存一个 Debug 起始时间，页面不维护音频历史或创建专用快照数组；Release 不包含该字段。
-- `Verification/Automated/AudioServiceRegression.tscn` 提供 19/19 组可重复验证，除既有 BGM 与非空间 SFX 契约外，还覆盖 BGM 请求计时增长、Stop 清理与替代重计时，以及 3D 世界坐标、跟随移动、空闲停更、独立跟随容量、目标离树/加载期间失效、衰减参数、停止、Handle、抢占、预热、自然回收和服务退出。
+- `Verification/Automated/AudioServiceRegression.tscn` 提供 22 组可重复验证，覆盖 BGM、非空间 SFX、节点绑定、3D 播放和跟随、自然回收及服务退出。节点绑定用例验证待加载和活动阶段的退树、手动与自然停止、抢占、加载失败、StopAll 和复用 Voice。隔离 Debug 和 Windows 托管 Release 均为 22/22。
 - 2026-08-09 Windows Godot 4.7.1 Mono Headless Debug 的本批多次复跑中，100 路缓存突发约为 11–18 ms、当前线程累计分配约 128–130 KB，停止后活动 Voice 为 0；Runner 每次执行都会打印当前环境结果。
 - `Verification/Performance/AudioSfxBenchmark.tscn` 独立测量非空间首次播放、扩容、缓存批次、优先级抢占和预热，并测量 3D Voice 预热后的首次/稳定 32 路空间突发及 8/16/32 路跟随热更新；分开报告提交、Ready、更新耗时与当前线程分配，不设置跨机器耗时门槛。
 - 2026-08-09 同机加入句柄与突发准入后的多次 Debug 复跑中，默认播放提交 P95 观察区间为 0.032–0.068 / 0.081–0.214 / 0.423–0.717 ms（1/8/32 路），32 路当前线程托管分配约 18.3 KB。32 路满载 Critical 抢占的提交 P95 为 0.579–0.883 ms、Ready P95 为 7.804–8.164 ms、平均分配约 1.2 KB；没有逐帧扫描，仍不设置跨机器硬门槛。

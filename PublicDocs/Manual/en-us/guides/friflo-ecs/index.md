@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/friflo-ecs/index.md
-translation_source_hash: sha256:1ed8c40382e4ee60f3fb4e0d631d5ec5d6f08e47b3a24dc56891e4a1382b6298
+translation_source_hash: sha256:4f002c89e3f683b27cbd7be1e9ff71a0cee0c00fe9b1d99fccc20b2e64dff40c
 ---
 
 # Batch Scene Data with Friflo ECS
@@ -160,7 +160,7 @@ Pausing and resuming does not replace the World:
 ```csharp
 public void SetSimulationPaused(bool paused)
 {
-    if (_host is not null)
+    if (_host is { IsInitialized: true, IsFaulted: false })
         _host.IsRunning = !paused;
 }
 ```
@@ -186,6 +186,10 @@ One host runs in one phase. Do not update the same World twice per frame merely 
 ### The scene runs but the System does not execute
 
 Confirm that `host.IsRunning = true` is set after systems and entities are registered, and that the scene-tree pause policy permits this node to process.
+
+### The host has stopped after a fault
+
+If `host.IsFaulted` is `true`, check the original system exception in Godot's output. The host has stopped frame updates, and the current World is available for inspecting entities and components. A failure partway through an update can leave some data changed. After fixing the issue, re-enter the scene, initialize the new World, and start it explicitly. Setting `IsRunning` to `true` on a faulted World throws `InvalidOperationException`.
 
 ### Changing `UpdatePhase` in `_Ready()` throws
 

@@ -38,9 +38,11 @@ if (scenes.IsChanging)
 ## 切换语义
 
 - 同一时间只允许一个切换请求；第二个请求抛出 `InvalidOperationException`。
-- PackedScene 完整加载并成功实例化后，才加入 SceneTree 并设为 CurrentScene。
+- PackedScene 完整加载并成功实例化后加入 SceneTree。目标在挂载后仍须有效、直接位于根节点下且未排队释放，才能设为 CurrentScene。
 - 提交成功后旧场景 QueueFree，在帧末释放；不要在 await 返回后继续访问旧场景。
 - SceneService 离树或重新入树会立即结束尚未提交的切换等待，并以直接包含 `OperationCanceledException` 的 `SceneChangeException` 失败。
+- 赋值给 CurrentScene 前会在挂载回调返回后再次检查调用方取消。取消时释放候选节点，保留旧场景和原始令牌。同一资源的其他等待者可以继续等待。
+- 挂载后目标无效时以 `SceneChangePhase.Committing` 失败并清理候选节点。提交前失败或取消时不会广播成功事件。
 - SceneService 的等待取消不会取消 ResourceHub 可能被其他调用方共享的底层加载；该加载仍可在后台完成并由 ResourceHub 清理。
 - SceneService 必须作为 CurrentScene 之外的长期节点存在；当前由 GoDoRuntime Autoload 持有。
 
@@ -54,7 +56,7 @@ if (scenes.IsChanging)
 
 ## 自动回归验证
 
-`Verification/Automated/SceneServiceRegression.tscn` 验证资源失败保留旧场景、并发拒绝、成功提交、离树立即取消、重新入树恢复、挂载期取消、取消后再次切换、结构化失败阶段，以及当前切换耗时增长和结束清理。测试目标场景只位于 `Verification/Automated/`，不进入框架发布包。
+`Verification/Automated/SceneServiceRegression.tscn` 验证资源失败保留旧场景、并发拒绝、成功提交、离树立即取消、重新入树恢复、挂载期调用方取消、目标在 `_Ready()` 中排队释放、失败后再次切换、结构化失败阶段，以及当前切换耗时增长和结束清理。挂载后拒绝提交的用例还验证帧末目标释放、旧场景仍有效、未广播成功。测试目标场景位于 `Verification/Automated/`。
 
 ## 常见误用
 

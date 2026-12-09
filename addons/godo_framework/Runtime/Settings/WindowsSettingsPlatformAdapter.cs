@@ -11,6 +11,56 @@ internal sealed class WindowsSettingsPlatformAdapter : ISettingsPlatformAdapter
     public SettingsCapability Capabilities =>
         SettingsCapability.WindowMode | SettingsCapability.Resolution | SettingsCapability.VSync;
 
+    public DisplayWindowState CaptureDisplay() => new(
+        DisplayServer.WindowGetMode(),
+        DisplayServer.WindowGetFlag(DisplayServer.WindowFlags.Borderless),
+        DisplayServer.WindowGetPosition(),
+        DisplayServer.WindowGetSize(),
+        DisplayServer.WindowGetCurrentScreen());
+
+    public void ApplyDisplayPreview(SettingsWindowMode mode, Vector2I resolution)
+    {
+        SetWindowMode(mode);
+        bool fullscreen = mode == SettingsWindowMode.Fullscreen;
+        if (!fullscreen)
+            SetResolution(resolution.X, resolution.Y);
+
+        DisplayWindowState applied = CaptureDisplay();
+        if (fullscreen ? applied.Mode != DisplayServer.WindowMode.Fullscreen
+            : applied.Mode != DisplayServer.WindowMode.Windowed ||
+                applied.Borderless != (mode == SettingsWindowMode.Borderless) ||
+                applied.Size != resolution)
+        {
+            throw new InvalidOperationException("Windows 未应用所选窗口模式或尺寸。");
+        }
+    }
+
+    public void RestoreDisplay(DisplayWindowState state)
+    {
+        DisplayServer.WindowSetMode(DisplayServer.WindowMode.Windowed);
+        DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.Borderless, state.Borderless);
+        if (state.Mode == DisplayServer.WindowMode.Windowed)
+        {
+            DisplayServer.WindowSetSize(state.Size);
+            DisplayServer.WindowSetPosition(state.Position);
+        }
+        else
+        {
+            if (DisplayServer.WindowGetCurrentScreen() != state.Screen)
+                DisplayServer.WindowSetCurrentScreen(state.Screen);
+            DisplayServer.WindowSetMode(state.Mode);
+        }
+
+        DisplayWindowState restored = CaptureDisplay();
+        if (restored.Mode != state.Mode || restored.Borderless != state.Borderless ||
+            (state.Mode == DisplayServer.WindowMode.Windowed
+                ? restored.Size != state.Size || restored.Position != state.Position
+                : restored.Screen != state.Screen))
+        {
+            throw new InvalidOperationException("Windows 未恢复试用前的窗口状态。");
+        }
+    }
+
     public SettingsApplyResult SetWindowMode(SettingsWindowMode mode)
     {
         switch (mode)

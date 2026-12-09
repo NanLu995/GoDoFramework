@@ -13,7 +13,7 @@ public sealed partial class PhantomCameraRigRegression : Node
     private int _passed;
 
     /// <inheritdoc />
-    public override void _Ready()
+    public override async void _Ready()
     {
         try
         {
@@ -48,7 +48,18 @@ public sealed partial class PhantomCameraRigRegression : Node
             Run("拒绝无效优先级", VerifyInvalidPriorities);
             Run("拒绝非 Phantom 节点", VerifyIncompatibleNode);
 
-            GD.Print($"[PhantomCameraRigRegression] PASS ({_passed}/6)");
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Run("重入场景树重新初始化后端和注册", () =>
+            {
+                RemoveChild(gameplay);
+                Assert(service.ActivePrimary is null, "退出场景树的 Rig 仍处于活动状态");
+                AddChild(gameplay);
+                Assert(gameplayBackend.Priority == gameplay.InactivePriority, "重入时没有重新初始化停用优先级");
+                service.ActivatePrimary(CameraId.Create("gameplay"));
+                Assert(gameplayBackend.Priority == gameplay.ActivePriority, "重入的 Rig 无法激活 Phantom Camera");
+            });
+
+            GD.Print($"[PhantomCameraRigRegression] PASS ({_passed}/7)");
             GetTree().Quit(0);
         }
         catch (Exception exception)

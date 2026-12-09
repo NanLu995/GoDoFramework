@@ -67,6 +67,8 @@ public partial class Boot : Control
 
         try
         {
+            var runtime = GetNode<GoDoRuntime>("/root/GoDoRuntime");
+            await runtime.WaitUntilReadyAsync();
             IProcedureService procedures = Services.Get<IProcedureService>();
             await procedures.ChangeAsync<WelcomeProcedure>();
             _statusLabel.Text = $"当前流程：{procedures.Current?.Name}";
@@ -82,7 +84,9 @@ public partial class Boot : Control
 
 GoDoRuntime 只负责注册框架服务，不会替游戏选择第一个流程。因此，`Boot` 是业务入口，它在场景准备好后显式进入 `WelcomeProcedure`。
 
-这里保留 `await`，确保流程真正进入后才更新画面。异常在业务启动边界被显示并上报，避免启动失败后只留下空白画面。
+`WaitUntilReadyAsync` 等待长期服务完成注册、UI 显示根挂载完成。随后等待第一个 Procedure 进入，再更新画面。异常在业务启动边界被显示并上报，避免启动失败后只留下空白画面。
+
+需要主动退出时，可让菜单与窗口关闭请求共用同一个退出流程。由流程先完成业务保存等工作，再在 Godot 主线程等待 `runtime.StopAsync()`，最后调用 `GetTree().Quit()`。如果接管窗口关闭，先设置 `GetTree().AutoAcceptQuit = false`。重复的 Runtime 停止请求共享结果，清理失败会合并为异常供退出流程处理。
 
 ## 3. 创建启动场景
 

@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/camera/index.md
-translation_source_hash: sha256:1a805cc0361c214b8acf35794e66fe1285c9cf041af337ac7e43168f894b1616
+translation_source_hash: sha256:06f9972a50b968cfac29aa10458284bb3d664aa1daa1151b80b0fa1b61248d0b
 ---
 
 # Configure, Switch, and Restore the Main Camera
@@ -156,7 +156,7 @@ public sealed partial class GodotCameraRig : CameraRig
 }
 ```
 
-Attach the script to a scene node and assign `RigId` and `BackendCamera`. `CameraRig` registers automatically after `_Ready()` and unregisters the same instance when it leaves the tree; subclasses must not register it a second time. A more complex camera plugin uses the same boundary: validate backend references in `OnRigReady()`, then call only that plugin's switching API from the activate and deactivate methods.
+Attach the script to a scene node and assign `RigId` and `BackendCamera`. `CameraRig` registers each time it enters the tree and unregisters the same instance when it leaves. If you reuse the node, call `ActivatePrimary` again after it re-enters. Custom adapters validate backend references in `OnRigReady()` and clear references or subscriptions from that entry in `OnRigExitTree()`.
 
 ## Scene-transition notes
 

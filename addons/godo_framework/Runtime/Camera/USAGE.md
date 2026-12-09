@@ -104,7 +104,8 @@ public abstract partial class CameraRig : Node
 
 - CameraService 由 GoDoRuntime 创建并按 `ICameraService` 注册。
 - 所有 public API 只能在 GoDoRuntime 记录的 Godot 主线程调用。
-- Rig 在 `_Ready()` 注册，在 `_ExitTree()` 注销。
+- Rig 每次入树时在 `_Ready()` 初始化后端并注册，在 `_ExitTree()` 按实例注销并清理。基类会为同一个 Rig 请求下一次入树的 Ready，业务可复用已有节点，再通过 CameraService 显式激活。
+- 自定义适配器的 `OnRigReady()` 与 `OnRigExitTree()` 应按每次入树和退树配对管理后端引用或订阅。只需执行一次的工作由适配器自行管理。
 - 服务不在主场景切换事件后统一清空注册表，因为新场景会先进入树、旧场景才在帧末释放。
 - GoDoRuntime 退出时清空当前镜头、恢复历史和注册表，不调用业务 Rig 的停用逻辑。
 
@@ -120,6 +121,6 @@ CameraService 不包含 `_Process()`，不会每帧扫描镜头。注册、注�
 Verification/Automated/CameraServiceRegression.tscn
 ```
 
-覆盖初始状态、首次激活、切换与恢复、重复激活、激活失败保持、停用失败回滚与原始异常、同场景重复 ID、跨场景同 ID 替换、失效活动项与历史清理、按实例注销、真实 Rig 节点生命周期、服务关闭清理、默认 ID 和未知镜头失败。
+17 项用例覆盖初始状态、首次激活、切换与恢复、重复激活、激活失败保持、停用失败回滚与原始异常、同场景重复 ID、跨场景同 ID 替换、失效活动项与历史清理、按实例注销、真实 Rig 节点多次重入和重新注册、服务关闭清理、默认 ID 和未知镜头失败。
 
 Phantom Camera 优先级适配的自动回归入口是 `Verification/Automated/PhantomCameraRigRegression.tscn`。实际过渡、避障和鼠标环绕仍需在编辑器中手动验证；小地图输出尚未接入。

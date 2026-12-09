@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 #nullable enable
@@ -33,4 +35,10 @@ internal sealed class DataTableManifestTable
 
     [JsonPropertyName("artifact")]
     public string Artifact { get; set; } = string.Empty;
+
+    [JsonPropertyName("payload_sha256")]
+    public JsonElement PayloadSha256 { get; set; }
+
+    [JsonIgnore]
+    public ReadOnlyMemory<byte> ExpectedPayloadHash { get; set; }
 }

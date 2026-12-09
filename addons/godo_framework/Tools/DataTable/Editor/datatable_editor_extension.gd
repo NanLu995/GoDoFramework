@@ -31,7 +31,7 @@ var _poll_timer: Timer
 var _thread: Thread
 var _running := false
 var _detected_python := ""
-var _pending_table := ""
+var _pending_export: Dictionary = {}
 
 
 func activate(context) -> Error:
@@ -198,6 +198,7 @@ func _create_dialog() -> void:
 	_generate_confirmation.ok_button_text = "确认导出"
 	_generate_confirmation.cancel_button_text = "取消"
 	_generate_confirmation.confirmed.connect(_confirm_generate)
+	_generate_confirmation.canceled.connect(_cancel_generate)
 	_dialog.add_child(_generate_confirmation)
 
 	_config_file_dialog = EditorFileDialog.new()
@@ -413,7 +414,7 @@ func _append_diagnostics(output: String) -> void:
 	_report.add_text(output)
 
 
-func _inspect_schema() -> Dictionary:
+func _inspect_schema(include_digest := false) -> Dictionary:
 	var path := _config_input.text.strip_edges()
 	if not path.begins_with("res://"):
 		return {"valid": false, "detail": "必须选择项目内 res:// JSON 文件。"}
@@ -422,7 +423,8 @@ func _inspect_schema() -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return {"valid": false, "detail": "无法读取：%s" % path}
-	var parsed = JSON.parse_string(file.get_as_text())
+	var schema_bytes := file.get_buffer(file.get_length())
+	var parsed = JSON.parse_string(schema_bytes.get_string_from_utf8())
 	if not parsed is Dictionary:
 		return {"valid": false, "detail": "根节点必须是 JSON 对象。"}
 	if int(parsed.get("format_version", 0)) != 2:
@@ -446,13 +448,20 @@ func _inspect_schema() -> Dictionary:
 		return {"valid": false, "detail": "C# 输出必须位于数据输出目录之外。"}
 	if not DirAccess.dir_exists_absolute(source):
 		return {"valid": false, "detail": "CSV 源目录不存在：%s" % source}
-	var table_ids := _read_table_ids(path)
+	var table_ids := _read_table_ids(parsed)
 	if table_ids.is_empty():
 		return {"valid": false, "detail": "Schema 必须包含至少一个具有非空 id 的数据表。"}
+	var digest := ""
+	if include_digest:
+		var hashing := HashingContext.new()
+		hashing.start(HashingContext.HASH_SHA256)
+		hashing.update(schema_bytes)
+		digest = hashing.finish().hex_encode()
 	return {
 		"valid": true,
 		"detail": path,
 		"schema": path,
+		"schema_sha256": digest,
 		"source": source,
 		"output": output,
 		"csharp": csharp,
@@ -460,12 +469,8 @@ func _inspect_schema() -> Dictionary:
 	}
 
 
-func _read_table_ids(schema_path: String) -> PackedStringArray:
-	var file := FileAccess.open(schema_path, FileAccess.READ)
-	if file == null:
-		return PackedStringArray()
-	var parsed = JSON.parse_string(file.get_as_text())
-	if not parsed is Dictionary or not parsed.get("tables", null) is Array:
+func _read_table_ids(parsed: Dictionary) -> PackedStringArray:
+	if not parsed.get("tables", null) is Array:
 		return PackedStringArray()
 	var result := PackedStringArray()
 	for table in parsed.tables:
@@ -518,11 +523,12 @@ func _request_check() -> void:
 
 
 func _request_generate() -> void:
-	var state := _inspect_schema()
+	var state := _inspect_schema(true)
 	if not state.valid or _running:
 		_refresh_status()
 		return
-	_pending_table = ""
+	state["table"] = ""
+	_pending_export = state
 	_generate_confirmation.title = "导出全部数据表"
 	_generate_confirmation.dialog_text = (
 		"将校验全部 DataTable，并替换以下运行数据产物：\n\n"
@@ -534,16 +540,21 @@ func _request_generate() -> void:
 
 
 func _request_generate_selected() -> void:
-	var state := _inspect_schema()
+	var state := _inspect_schema(true)
 	if not state.valid or _running or _table_selector.selected < 0:
 		_refresh_status()
 		return
-	_pending_table = _table_selector.get_item_text(_table_selector.selected)
+	var selected_table := _table_selector.get_item_text(_table_selector.selected)
+	if not state.table_ids.has(selected_table):
+		_refresh_status()
+		return
+	state["table"] = selected_table
+	_pending_export = state
 	_generate_confirmation.title = "导出当前数据表"
 	_generate_confirmation.dialog_text = (
 		"将校验全部 DataTable，并仅提交选中表及数据集元数据：\n\n"
-		+ "数据表：%s\n" % _pending_table
-		+ "目标二进制：%s/%s.gdtb\n" % [state.output, _pending_table]
+		+ "数据表：%s\n" % selected_table
+		+ "目标二进制：%s/%s.gdtb\n" % [state.output, selected_table]
 		+ "数据集元数据目录：%s\n" % state.output
 		+ "聚合 C#：%s\n\n" % state.csharp
 		+ "未选表缺失、过期或结构变化时会拒绝导出，并要求先导出全部。"
@@ -552,11 +563,24 @@ func _request_generate_selected() -> void:
 
 
 func _confirm_generate() -> void:
-	_start_operation("generate", _pending_table)
+	var preview := _pending_export
+	_cancel_generate()
+	if not preview.is_empty():
+		_start_operation("generate", preview)
 
 
-func _start_operation(action: String, selected_table := "") -> void:
-	var state := _inspect_schema()
+func _cancel_generate() -> void:
+	_pending_export = {}
+
+
+func _start_operation(action: String, preview: Dictionary = {}) -> void:
+	var state := _inspect_schema(not preview.is_empty())
+	if not preview.is_empty() and (
+		not state.valid or state.schema != preview.schema or state.schema_sha256 != preview.schema_sha256
+	):
+		_refresh_status()
+		_set_hint("Schema 已变更，请重新预览导出目标。", "#ff6b6b")
+		return
 	if _running or not state.valid or not FileAccess.file_exists(TOOL_PATH):
 		_refresh_status()
 		return
@@ -571,8 +595,9 @@ func _start_operation(action: String, selected_table := "") -> void:
 		"action": action,
 		"tool": ProjectSettings.globalize_path(TOOL_PATH),
 		"schema": ProjectSettings.globalize_path(str(state.schema)),
+		"preview_schema_sha256": preview.get("schema_sha256", ""),
 		"python": _python_input.text.strip_edges(),
-		"table": selected_table,
+		"table": preview.get("table", ""),
 		"output_file": ProjectSettings.globalize_path(
 			"user://godo_datatable_editor_output_%d.txt" % Time.get_ticks_msec()
 		),
@@ -618,6 +643,9 @@ func _execute_operation(payload: Dictionary) -> Dictionary:
 			"--schema",
 			str(payload.schema),
 		])
+		if not str(payload.preview_schema_sha256).is_empty():
+			arguments.append("--preview-schema-sha256")
+			arguments.append(str(payload.preview_schema_sha256))
 		if not str(payload.table).is_empty():
 			arguments.append("--table")
 			arguments.append(str(payload.table))

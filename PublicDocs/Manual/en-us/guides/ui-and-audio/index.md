@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/ui-and-audio/index.md
-translation_source_hash: sha256:48ac81b0303ca5c2d781a9259070d5a3b5873e2397136cf1b6f73332e1d55da7
+translation_source_hash: sha256:6832d665cf2c51ab4348d35541879807db010a2f9776f606e3cb9cfa388db6db
 ---
 
 # Organize Complex UI and Long-Lived Audio
@@ -90,7 +90,7 @@ public async Task EnterAsync(ProcedureContext context)
 }
 ```
 
-Call `UiScope.Dispose()` only on Godot's main thread. It is idempotent and completes normally if another path already closed the interface. Owners outside a Procedure may still retain the node and clean it up symmetrically through `Close` or `TryClose`.
+Call `UiScope.Dispose()` only on Godot's main thread. Repeated calls are safe. With GoDo's UI service, a scope opened by `UiId` owns that opening. If the same node is reopened from the cache, disposing the old scope only releases the old ownership. Keep the scope returned by each opening. Owners outside a Procedure can also retain the node and use `Close` or `TryClose` to close the current view.
 
 Managed UI should exit through `Close()` or `TryGoBack()`, not direct `QueueFree()` or `RemoveChild()`. If an interface is freed externally, UiService removes the stale record on its next operation, restores the previous valid View, and releases an empty Modal Host. Direct removal or reparenting still bypasses normal ownership and back order. A covered View is hidden, not freed, so its state and memory remain. Avoid an indefinitely deep View stack.
 
@@ -272,6 +272,16 @@ Player confirmation and critical warnings can use `High` or `Critical` with `all
 
 A successful result provides an `SfxPlaybackHandle`. A looping AudioStream never emits Finished, so retain its Handle and call `TryStopSfx(handle)`. Natural completion, stopping, preemption, or service shutdown invalidates the Handle; `IsSfxPlaying(handle)` and repeated stopping then return `false`. `StopAllSfx()` remains the flow-level cleanup operation.
 
+### Stop looping SFX when the scene exits
+
+For non-spatial loops such as a level alarm, pass the scene root or another node that is already in the tree.
+
+```csharp
+var alarm = await audio.PlaySfxAsync(alarmLoopKey, new SfxPlaybackOptions(), levelRoot);
+```
+
+When `levelRoot` leaves the tree, any playing alarm stops and returns its Voice. If the alarm is still loading, its reservation is freed immediately and its await throws `OperationCanceledException` after the shared load completes. To stop it earlier, pass the returned valid handle to `TryStopSfx`.
+
 ### Play 3D SFX at a static world position
 
 Explosions, impact points, and landing sounds can submit a world position with an explicit audible range:
@@ -342,7 +352,7 @@ Every UI and Audio public API is main-thread only. Opening UI and first-time aud
 - A Crossfade Task is cancelled: a newer playback request replaced it, or the caller, Stop, or framework lifecycle cancelled it. Handle it as flow ownership rather than corrupt content.
 - SFX returns false: the legacy entry reached capacity or its pending reservation was replaced by an advanced request. Skip noncritical sound; use the structured entry when the rejection reason matters.
 - The first large SFX burst still hitches: call `PrepareSfxAsync` during dungeon loading and prewarm non-spatial and 3D Voices independently to measured budgets. Do not only raise the maximum.
-- A looping SFX never returns: loops do not finish naturally. Retain the successful Handle and call `TryStopSfx` when its owner ends.
+- A looping SFX keeps its Voice: bind it to a node that will leave the tree, or retain the handle and call `TryStopSfx`.
 - Volume resets after restart: SetVolume was called without saving through SettingsService.
 - A 3D sound has no position: verify that it uses `PlaySfx3DAsync` or `PlaySfx3DFollowAsync`, the Viewport has an active Listener, and its position, `UnitSize`, and `MaxDistance` match the game world's scale.
 - A moving object's 3D sound remains behind: the static entry samples only the submitted position. Use `PlaySfx3DFollowAsync` for sustained moving audio and check whether follow capacity or target lifecycle rejected the request.

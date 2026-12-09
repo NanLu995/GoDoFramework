@@ -33,12 +33,16 @@ public sealed partial class EcsWorldHost : Node
     }
 
     /// <summary>控制系统更新；默认关闭，业务添加系统后显式启用；暂停时 World 仍保留，可由业务读写。</summary>
+    /// <exception cref="InvalidOperationException">尝试重新启用因系统更新异常而停机的 World。</exception>
     [Export]
     public bool IsRunning
     {
         get => _isRunning;
         set
         {
+            if (value && IsFaulted)
+                throw new InvalidOperationException("ECS World 更新失败，必须关闭并创建新的 World 后才能更新。");
+
             _isRunning = value;
             RefreshProcessing();
         }
@@ -54,6 +58,9 @@ public sealed partial class EcsWorldHost : Node
 
     /// <summary>节点是否持有可用的 World 与 SystemRoot。</summary>
     public bool IsInitialized => _store != null && _systems != null;
+
+    /// <summary>当前 World 是否因系统更新异常停止帧驱动。故障 World 保留供诊断，关闭或退树后清除该状态。</summary>
+    public bool IsFaulted { get; private set; }
 
     /// <inheritdoc />
     public override void _EnterTree()
@@ -108,13 +115,31 @@ public sealed partial class EcsWorldHost : Node
         _systems = null;
         _store = null;
         _elapsedTime = 0f;
+        IsFaulted = false;
     }
 
     private void UpdateSystems(double delta)
     {
+        if (_systems is not { } systems)
+            return;
+
         float frameDelta = (float)delta;
         _elapsedTime += frameDelta;
-        _systems?.Update(new UpdateTick(frameDelta, _elapsedTime));
+        try
+        {
+            systems.Update(new UpdateTick(frameDelta, _elapsedTime));
+        }
+        catch
+        {
+            // 系统可能在更新中关闭或更换宿主持有的 World。
+            if (ReferenceEquals(_systems, systems))
+            {
+                IsFaulted = true;
+                IsRunning = false;
+            }
+
+            throw;
+        }
     }
 
     private void RefreshProcessing()

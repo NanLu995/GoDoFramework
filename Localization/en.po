@@ -16,6 +16,14 @@ msgid_plural "TEST.ITEM_PLURAL"
 msgstr[0] "%d item"
 msgstr[1] "%d items"
 
+msgid "TEST.FORMAT_SUMMARY"
+msgstr "{0:F2} in {1:MMMM}"
+
+msgid "TEST.FORMAT_COUNT"
+msgid_plural "TEST.FORMAT_COUNT_PLURAL"
+msgstr[0] "{0:D} test item"
+msgstr[1] "{0:D} test items"
+
 msgid "DEMO3D.LOCALIZATION.PANEL_TITLE"
 msgstr "Localization acceptance"
 

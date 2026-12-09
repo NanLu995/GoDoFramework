@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Godot;
@@ -22,6 +23,7 @@ internal sealed class SfxPoolController : IDisposable
     private readonly NodePool<SfxVoice> _pool;
     private readonly Node _voiceRoot;
     private readonly SfxAdmissionState<SfxVoice> _admission;
+    private readonly Dictionary<ulong, OwnerBinding> _ownerBindings = new();
     private readonly CancellationTokenSource _lifetimeCancellation = new();
     private readonly CancellationToken _lifetimeToken;
     private readonly int _maxVoices;
@@ -78,11 +80,12 @@ internal sealed class SfxPoolController : IDisposable
 
     public Task<SfxPlaybackResult> PlayAsync(
         ResourceKey key,
-        SfxPlaybackOptions options)
+        SfxPlaybackOptions options,
+        Node? owner = null)
     {
         options = options.Normalize();
         ValidateOptions(options);
-        return PlayCoreAsync(key, options, ControlledResultFactory);
+        return PlayCoreAsync(key, options, ControlledResultFactory, owner);
     }
 
     public Task PrepareAsync(
@@ -131,10 +134,13 @@ internal sealed class SfxPoolController : IDisposable
     private async Task<TResult> PlayCoreAsync<TResult>(
         ResourceKey key,
         SfxPlaybackOptions options,
-        PlaybackResultFactory<TResult> resultFactory)
+        PlaybackResultFactory<TResult> resultFactory,
+        Node? owner = null)
     {
         MainThreadGuard.VerifyAccess();
         ThrowIfDisposed();
+        if (owner is not null && !IsAvailableOwner(owner))
+            throw new ArgumentException("音效所属节点必须已入树且未等待释放。", nameof(owner));
 
         SfxAdmissionState<SfxVoice>.AdmissionDecision admission = _admission.Reserve(
             key,
@@ -144,16 +150,27 @@ internal sealed class SfxPoolController : IDisposable
         if (!admission.Accepted)
             return resultFactory(admission.Status, default);
 
-        if (admission.PreemptedVoice != null)
-            RecyclePreemptedVoice(admission.PreemptedVoice);
-
         ulong playbackId = admission.PlaybackId;
         int requestVersion = _requestVersion;
+        OwnerBinding? binding = null;
         bool reservationTransferred = false;
-        bool reservationReleased = false;
 
         try
         {
+            if (owner is not null)
+            {
+                binding = new OwnerBinding(this, playbackId, owner);
+                _ownerBindings.Add(playbackId, binding);
+                binding.Subscribe();
+                owner = null;
+            }
+
+            if (admission.PreemptedPlaybackId != 0)
+                UnbindOwner(admission.PreemptedPlaybackId);
+            if (admission.PreemptedVoice != null)
+                RecyclePreemptedVoice(admission.PreemptedVoice);
+
+            VerifyRequest(requestVersion, binding);
             ResourceLoadOperation<AudioStream> operation = ResourceHub.LoadAsync<AudioStream>(key);
             AudioStream stream;
             try
@@ -162,50 +179,48 @@ internal sealed class SfxPoolController : IDisposable
             }
             catch
             {
-                if (requestVersion != _requestVersion)
-                    throw new OperationCanceledException("音效加载完成前已停止全部音效。");
+                VerifyRequest(requestVersion, binding);
                 if (_admission.ConsumePreempted(playbackId))
-                {
-                    reservationReleased = true;
                     return resultFactory(SfxPlaybackStatus.PreemptedBeforeStart, default);
-                }
 
                 throw;
             }
 
-            if (requestVersion != _requestVersion)
-                throw new OperationCanceledException("音效加载完成前已停止全部音效。");
+            VerifyRequest(requestVersion, binding);
             if (_admission.ConsumePreempted(playbackId))
-            {
-                reservationReleased = true;
                 return resultFactory(SfxPlaybackStatus.PreemptedBeforeStart, default);
-            }
 
             MainThreadGuard.VerifyAccess();
             ThrowIfDisposed();
 
             SfxVoice voice = _pool.Acquire(_voiceRoot);
-            var handle = new SfxPlaybackHandle(playbackId);
-            if (!_admission.Activate(playbackId, voice))
-            {
-                _pool.Release(voice);
-                throw new InvalidOperationException("SFX 请求的准入预留状态已丢失。");
-            }
-
-            voice.PlaybackFinished += OnPlaybackFinished;
-            reservationTransferred = true;
-
             try
             {
+                // 挂载 Voice 可触发场景回调，期间请求可能已被取消或抢占。
+                VerifyRequest(requestVersion, binding);
+                if (_admission.ConsumePreempted(playbackId))
+                    return resultFactory(SfxPlaybackStatus.PreemptedBeforeStart, default);
+
+                if (!_admission.Activate(playbackId, voice))
+                    throw new InvalidOperationException("SFX 请求的准入预留状态已丢失。");
+
+                reservationTransferred = true;
+                voice.PlaybackFinished += OnPlaybackFinished;
                 voice.PlayStream(stream, options.VolumeLinear, options.PitchScale);
             }
             catch
             {
-                ReleaseVoice(voice);
+                if (reservationTransferred && _admission.TryGetVoice(playbackId, out SfxVoice? active))
+                    ReleaseVoice(active!);
                 throw;
             }
+            finally
+            {
+                if (!reservationTransferred)
+                    _pool.Release(voice);
+            }
 
-            return resultFactory(SfxPlaybackStatus.Started, handle);
+            return resultFactory(SfxPlaybackStatus.Started, new SfxPlaybackHandle(playbackId));
         }
         catch (Exception exception) when (
             exception is not AudioPlaybackException &&
@@ -219,11 +234,47 @@ internal sealed class SfxPoolController : IDisposable
         }
         finally
         {
-            if (!reservationTransferred && !reservationReleased)
+            if (!reservationTransferred)
             {
+                UnbindOwner(playbackId);
                 _admission.AbandonPending(playbackId);
             }
         }
+    }
+
+    private void VerifyRequest(int requestVersion, OwnerBinding? binding)
+    {
+        if (requestVersion != _requestVersion)
+            throw new OperationCanceledException("音效加载完成前已停止全部音效。");
+        if (binding?.OwnerExited == true || binding?.Owner is { } owner && !IsAvailableOwner(owner))
+            throw new OperationCanceledException("音效开始前所属节点已退树或正在释放。");
+    }
+
+    private static bool IsAvailableOwner(Node owner) =>
+        GodotObject.IsInstanceValid(owner) && owner.IsInsideTree() && !owner.IsQueuedForDeletion();
+
+    private void OnOwnerExited(OwnerBinding binding)
+    {
+        if (!_ownerBindings.TryGetValue(binding.PlaybackId, out OwnerBinding? current) ||
+            !ReferenceEquals(current, binding))
+            return;
+
+        binding.OwnerExited = true;
+        if (_admission.TryGetVoice(binding.PlaybackId, out SfxVoice? voice))
+        {
+            ReleaseVoice(voice!);
+        }
+        else
+        {
+            _admission.AbandonPending(binding.PlaybackId);
+            UnbindOwner(binding.PlaybackId);
+        }
+    }
+
+    private void UnbindOwner(ulong playbackId)
+    {
+        if (_ownerBindings.Remove(playbackId, out OwnerBinding? binding))
+            binding.Unsubscribe();
     }
 
     private async Task PrepareCoreAsync(
@@ -321,6 +372,9 @@ internal sealed class SfxPoolController : IDisposable
         MainThreadGuard.VerifyAccess();
         ThrowIfDisposed();
         _requestVersion++;
+        foreach (OwnerBinding binding in _ownerBindings.Values)
+            binding.Unsubscribe();
+        _ownerBindings.Clear();
         _admission.CancelPending();
 
         SfxVoice[] voices = _admission.GetActiveSnapshot();
@@ -349,9 +403,10 @@ internal sealed class SfxPoolController : IDisposable
 
     private void ReleaseVoice(SfxVoice voice)
     {
-        if (!_admission.Release(voice))
+        if (!_admission.Release(voice, out ulong playbackId))
             return;
 
+        UnbindOwner(playbackId);
         RecyclePreemptedVoice(voice);
     }
 
@@ -366,4 +421,21 @@ internal sealed class SfxPoolController : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
     }
 
+    private sealed class OwnerBinding(SfxPoolController controller, ulong playbackId, Node owner)
+    {
+        public ulong PlaybackId { get; } = playbackId;
+        public Node? Owner { get; private set; } = owner;
+        public bool OwnerExited { get; set; }
+
+        public void Subscribe() => Owner!.TreeExited += OnTreeExited;
+
+        public void Unsubscribe()
+        {
+            if (Owner is { } node && GodotObject.IsInstanceValid(node))
+                node.TreeExited -= OnTreeExited;
+            Owner = null;
+        }
+
+        private void OnTreeExited() => controller.OnOwnerExited(this);
+    }
 }

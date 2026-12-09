@@ -50,14 +50,14 @@ internal sealed class SfxAdmissionState<TVoice> where TVoice : class
         }
 
         TVoice? preemptedVoice = null;
-        ulong preemptedPendingId = 0;
+        ulong preemptedPlaybackId = 0;
         if (_activeVoices.Count + _pendingRequests.Count >= _maxVoices)
         {
             if (!allowStealLowerPriority ||
                 !TryPreemptLowerPriority(
                     priority,
                     out preemptedVoice,
-                    out preemptedPendingId))
+                    out preemptedPlaybackId))
             {
                 RejectedCount++;
                 return AdmissionDecision.Rejected(SfxPlaybackStatus.GlobalCapacityReached);
@@ -74,7 +74,7 @@ internal sealed class SfxAdmissionState<TVoice> where TVoice : class
             playbackId,
             sequence,
             preemptedVoice,
-            preemptedPendingId);
+            preemptedPlaybackId);
     }
 
     public void RecordRejection()
@@ -97,11 +97,15 @@ internal sealed class SfxAdmissionState<TVoice> where TVoice : class
     public bool TryGetVoice(ulong playbackId, out TVoice? voice) =>
         _voicesByHandle.TryGetValue(playbackId, out voice);
 
-    public bool Release(TVoice voice)
+    public bool Release(TVoice voice) => Release(voice, out _);
+
+    public bool Release(TVoice voice, out ulong playbackId)
     {
+        playbackId = 0;
         if (!_activeVoices.Remove(voice, out ActivePlayback active))
             return false;
 
+        playbackId = active.PlaybackId;
         _voicesByHandle.Remove(active.PlaybackId);
         DecrementReserved(active.Key);
         return true;
@@ -137,13 +141,13 @@ internal sealed class SfxAdmissionState<TVoice> where TVoice : class
     private bool TryPreemptLowerPriority(
         SfxPriority incomingPriority,
         out TVoice? preemptedVoice,
-        out ulong preemptedPendingId)
+        out ulong preemptedPlaybackId)
     {
         bool found = false;
         SfxPriority selectedPriority = SfxPriority.Critical;
         ulong selectedSequence = ulong.MaxValue;
         TVoice? selectedVoice = null;
-        ulong selectedPendingId = 0;
+        ulong selectedPlaybackId = 0;
 
         foreach (KeyValuePair<TVoice, ActivePlayback> pair in _activeVoices)
         {
@@ -161,7 +165,7 @@ internal sealed class SfxAdmissionState<TVoice> where TVoice : class
             selectedPriority = active.Priority;
             selectedSequence = active.Sequence;
             selectedVoice = pair.Key;
-            selectedPendingId = 0;
+            selectedPlaybackId = active.PlaybackId;
         }
 
         foreach (KeyValuePair<ulong, PendingPlayback> pair in _pendingRequests)
@@ -180,13 +184,13 @@ internal sealed class SfxAdmissionState<TVoice> where TVoice : class
             selectedPriority = pending.Priority;
             selectedSequence = pending.Sequence;
             selectedVoice = null;
-            selectedPendingId = pair.Key;
+            selectedPlaybackId = pair.Key;
         }
 
         if (!found)
         {
             preemptedVoice = null;
-            preemptedPendingId = 0;
+            preemptedPlaybackId = 0;
             return false;
         }
 
@@ -195,24 +199,24 @@ internal sealed class SfxAdmissionState<TVoice> where TVoice : class
             if (!Release(selectedVoice))
             {
                 preemptedVoice = null;
-                preemptedPendingId = 0;
+                preemptedPlaybackId = 0;
                 return false;
             }
 
             preemptedVoice = selectedVoice;
-            preemptedPendingId = 0;
+            preemptedPlaybackId = selectedPlaybackId;
         }
-        else if (_pendingRequests.Remove(selectedPendingId, out PendingPlayback pending))
+        else if (_pendingRequests.Remove(selectedPlaybackId, out PendingPlayback pending))
         {
             DecrementReserved(pending.Key);
-            _preemptedPendingRequests.Add(selectedPendingId);
+            _preemptedPendingRequests.Add(selectedPlaybackId);
             preemptedVoice = null;
-            preemptedPendingId = selectedPendingId;
+            preemptedPlaybackId = selectedPlaybackId;
         }
         else
         {
             preemptedVoice = null;
-            preemptedPendingId = 0;
+            preemptedPlaybackId = 0;
             return false;
         }
 
@@ -283,20 +287,22 @@ internal sealed class SfxAdmissionState<TVoice> where TVoice : class
         ulong PlaybackId,
         ulong Sequence,
         TVoice? PreemptedVoice,
-        ulong PreemptedPendingId)
+        ulong PreemptedPlaybackId)
     {
+        public ulong PreemptedPendingId => PreemptedVoice is null ? PreemptedPlaybackId : 0;
+
         public static AdmissionDecision Admitted(
             ulong playbackId,
             ulong sequence,
             TVoice? preemptedVoice,
-            ulong preemptedPendingId) =>
+            ulong preemptedPlaybackId) =>
             new(
                 true,
                 SfxPlaybackStatus.None,
                 playbackId,
                 sequence,
                 preemptedVoice,
-                preemptedPendingId);
+                preemptedPlaybackId);
 
         public static AdmissionDecision Rejected(SfxPlaybackStatus status) =>
             new(false, status, 0, 0, null, 0);

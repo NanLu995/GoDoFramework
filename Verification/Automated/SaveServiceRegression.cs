@@ -35,17 +35,20 @@ public sealed partial class SaveServiceRegression : Node
             Run("提交重命名失败恢复旧正式档", () => VerifyRenameFailure(failBackup: false));
             Run("Codec 异常边界", VerifyCodecFailure);
             Run("删除正式档与备份", VerifyDelete);
+            Run("大小写别名不能读取或改写已有槽位", VerifySlotCaseAlias);
+            Run("仅剩普通备份时仍拒绝槽位别名", VerifyBackupCaseAlias);
             Run("预演迁移只读并返回业务结果", VerifyMigrationPreview);
             Run("迁移预演版本、缺失、损坏与 Codec 失败", VerifyMigrationPreviewFailures);
             Run("提交拒绝已变更或删除的正式档", VerifyStaleMigration);
             Run("正式替换前再次核对源档", VerifyMigrationRecheck);
+            Run("提交前槽位仅改大小写时复查身份", VerifyMigrationCaseAlias);
             Run("迁移凭据绑定服务且关闭后失效", VerifyMigrationOwnership);
             Run("提交、备份轮换与原字节恢复", VerifyMigrationCommitAndRestore);
             Run("备份文件无法创建时保留旧档", VerifyMigrationBackupFailure);
             Run("替换失败后回滚正式档", () => VerifyMigrationReplacementFailure(failRollback: false));
             Run("回滚失败后仍可用迁移备份恢复", () => VerifyMigrationReplacementFailure(failRollback: true));
 
-            GD.Print($"[SaveServiceRegression] PASS ({_passed}/19)");
+            GD.Print($"[SaveServiceRegression] PASS ({_passed}/22)");
             GetTree().Quit(0);
         }
         catch (Exception exception)
@@ -235,6 +238,121 @@ public sealed partial class SaveServiceRegression : Node
         Assert(_saves.Delete(slot), "存在正式档和备份时 Delete 返回 false");
         Assert(!_saves.Exists(slot), "Delete 后槽位仍存在");
         Assert(!_saves.Delete(slot), "重复 Delete 返回 true");
+    }
+
+    private void VerifySlotCaseAlias()
+    {
+        var alias = SaveSlot.Create($"godo-regression-{Guid.NewGuid():N}");
+        var established = SaveSlot.Create(alias.Value.ToUpperInvariant());
+        _createdSlots.Add(established);
+        _saves.Save(established, new TestData(1, "original"), 1, TestCodec.Instance);
+        _saves.Save(established, new TestData(2, "established"), 1, TestCodec.Instance);
+        byte[] primary = ReadSlotFile(established);
+        byte[] backup = ReadSlotFile(established, ".bak");
+
+        if (!GodotFileAccess.FileExists(SlotPath(alias)))
+        {
+            _createdSlots.Add(alias);
+            _saves.Save(alias, new TestData(3, "separate"), 1, TestCodec.Instance);
+            AssertEqual("separate", _saves.Load(alias, TestCodec.Instance).Value.Label,
+                "大小写敏感目录没有保留独立槽位");
+        }
+        else
+        {
+            AssertSlotCaseConflict(() => _saves.Save(alias, new TestData(3, "alias"), 1, TestCodec.Instance),
+                alias, SaveOperation.Save, established);
+            AssertSlotCaseConflict(() => _saves.Load(alias, TestCodec.Instance), alias, SaveOperation.Load, established);
+            AssertSlotCaseConflict(() => _saves.Exists(alias), alias, SaveOperation.Exists, established);
+            AssertSlotCaseConflict(() => _saves.Delete(alias), alias, SaveOperation.Delete, established);
+            AssertSlotCaseConflict(() => PrepareMigration(alias), alias, SaveOperation.PrepareMigration, established);
+        }
+
+        AssertEqual("established", _saves.Load(established, TestCodec.Instance).Value.Label, "原有大写槽位无法读取");
+        Assert(primary.AsSpan().SequenceEqual(ReadSlotFile(established)), "大小写冲突改写了原正式档");
+        Assert(backup.AsSpan().SequenceEqual(ReadSlotFile(established, ".bak")), "大小写冲突改写了原普通备份");
+    }
+
+    private void VerifyBackupCaseAlias()
+    {
+        SaveSlot established = CreateSlot();
+        var alias = SaveSlot.Create(established.Value.ToUpperInvariant());
+        var older = new TestData(1, "only-backup");
+        _saves.Save(established, older, 1, TestCodec.Instance);
+        _saves.Save(established, new TestData(2, "removed-primary"), 1, TestCodec.Instance);
+        File.Delete(ProjectSettings.GlobalizePath(SlotPath(established)));
+        byte[] backup = ReadSlotFile(established, ".bak");
+
+        if (GodotFileAccess.FileExists(SlotPath(alias, ".bak")))
+        {
+            AssertSlotCaseConflict(() => _saves.Save(alias, new TestData(3, "alias"), 1, TestCodec.Instance),
+                alias, SaveOperation.Save, established);
+            AssertSlotCaseConflict(() => _saves.Load(alias, TestCodec.Instance), alias, SaveOperation.Load, established);
+            AssertSlotCaseConflict(() => _saves.Delete(alias), alias, SaveOperation.Delete, established);
+        }
+        else
+        {
+            AssertEqual(SaveLoadStatus.NotFound, _saves.Load(alias, TestCodec.Instance).Status,
+                "大小写敏感目录中的其他槽位错误命中了备份");
+        }
+
+        SaveLoadResult<TestData> restored = _saves.Load(established, TestCodec.Instance);
+        AssertEqual(SaveLoadStatus.RecoveredFromBackup, restored.Status, "按原拼写没有读出普通备份");
+        AssertEqual(older, restored.Value, "备份业务数据发生变化");
+        Assert(backup.AsSpan().SequenceEqual(ReadSlotFile(established, ".bak")), "大小写冲突改写了仅存备份");
+    }
+
+    private void VerifyMigrationCaseAlias()
+    {
+        SaveSlot original = CreateSlot();
+        var renamed = SaveSlot.Create(original.Value.ToUpperInvariant());
+        _saves.Save(original, new TestData(1, "case-renamed"), 1, TestCodec.Instance);
+        PreparedSaveMigration<MigrationData> preview = PrepareMigration(original);
+        byte[] source = ReadSlotFile(original);
+        string originalPath = ProjectSettings.GlobalizePath(SlotPath(original));
+        string temporaryPath = ProjectSettings.GlobalizePath(SlotPath(original, ".tmp"));
+        string renamedPath = ProjectSettings.GlobalizePath(SlotPath(renamed));
+        File.Move(originalPath, temporaryPath);
+        File.Move(temporaryPath, renamedPath);
+        _createdSlots.Remove(original);
+        _createdSlots.Add(renamed);
+
+        if (GodotFileAccess.FileExists(SlotPath(original)))
+            AssertSlotCaseConflict(() => _migration.CommitMigration(preview),
+                original, SaveOperation.CommitMigration, renamed);
+        else
+            AssertMigrationFailure(() => _migration.CommitMigration(preview), original,
+                SaveOperation.CommitMigration, "大小写敏感目录中原档已移走");
+
+        Assert(source.AsSpan().SequenceEqual(ReadSlotFile(renamed)), "旧预演改写了新拼写的正式档");
+        Assert(!_migration.GetMigrationBackup(renamed).HasValue, "被拒绝的旧预演生成了备份");
+        _migration.CommitMigration(PrepareMigration(renamed));
+        byte[] migrationBackup = ReadSlotFile(renamed, ".migration.bak");
+        Assert(source.AsSpan().SequenceEqual(migrationBackup), "按新拼写提交未保留原档");
+
+        if (GodotFileAccess.FileExists(SlotPath(original, ".migration.bak")))
+        {
+            byte[] temporary = { 1, 2, 3 };
+            WriteTestFile(SlotPath(renamed, ".migration.tmp"), temporary);
+            AssertSlotCaseConflict(() => _migration.GetMigrationBackup(original),
+                original, SaveOperation.ReadMigrationBackup, renamed);
+            AssertSlotCaseConflict(() => _migration.RestoreMigrationBackup(original),
+                original, SaveOperation.RestoreMigrationBackup, renamed);
+            Assert(temporary.AsSpan().SequenceEqual(ReadSlotFile(renamed, ".migration.tmp")),
+                "拒绝别名恢复时清理了原槽位的暂存文件");
+        }
+
+        Assert(migrationBackup.AsSpan().SequenceEqual(ReadSlotFile(renamed, ".migration.bak")),
+            "拒绝别名恢复改写了专用备份");
+        _migration.RestoreMigrationBackup(renamed);
+        Assert(source.AsSpan().SequenceEqual(ReadSlotFile(renamed)), "按准确拼写恢复未还原原始字节");
+    }
+
+    private static void AssertSlotCaseConflict(Action action, SaveSlot alias, SaveOperation operation, SaveSlot established)
+    {
+        SaveException failure = AssertThrows<SaveException>(action, "未拒绝指向已有槽位的大小写别名");
+        AssertEqual(alias, failure.Slot, "大小写冲突异常未保留请求槽位");
+        AssertEqual(operation, failure.Operation, "大小写冲突异常未保留操作类型");
+        Assert(failure.Message.Contains(established.Value, StringComparison.Ordinal), "大小写冲突异常未指出实际槽位拼写");
     }
 
     private void VerifyMigrationPreview()

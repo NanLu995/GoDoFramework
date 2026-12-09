@@ -11,6 +11,7 @@ namespace GoDoFramework.Verification;
 /// <summary>Procedure 的无交互回归验证入口。</summary>
 public sealed partial class ProcedureRegression : Node
 {
+    private const int ExpectedTransitionLimit = 64;
     private int _passed;
 
     /// <inheritdoc />
@@ -27,6 +28,9 @@ public sealed partial class ProcedureRegression : Node
             await RunAsync("Enter 失败后当前流程为空", VerifyEnterFailureAsync);
             await RunAsync("Context 获取服务", VerifyContextServiceAccessAsync);
             await RunAsync("Enter 内请求后续流程", VerifyEnterRequestedChangeAsync);
+            await RunAsync("连续流程切换允许恰好达到上限", VerifyTransitionLimitBoundaryAsync);
+            await RunAsync("直接切换超限后保留当前流程并恢复", VerifyDirectTransitionLimitAsync);
+            await RunAsync("请求切换超限后通知并恢复", VerifyRequestedTransitionLimitAsync);
             await RunAsync("当前流程方法请求切换", VerifyCurrentProcedureRequestedChangeAsync);
             await RunAsync("首次流程请求获胜", VerifyFirstRequestedChangeWinsAsync);
             await RunAsync("请求切换失败通知", VerifyRequestedChangeFailureNotificationAsync);
@@ -44,7 +48,7 @@ public sealed partial class ProcedureRegression : Node
             await RunAsync("泛型入口先验证主线程", VerifyGenericEntryPointsValidateThreadFirstAsync);
             await RunAsync("Name 读取失败不遮盖生命周期异常", VerifyFailingNameDoesNotMaskLifecycleFailureAsync);
 
-            GD.Print($"[ProcedureRegression] PASS ({_passed}/25)");
+            GD.Print($"[ProcedureRegression] PASS ({_passed}/28)");
             GetTree().Quit(0);
         }
         catch (Exception exception)
@@ -247,6 +251,86 @@ public sealed partial class ProcedureRegression : Node
 
         Assert(ReferenceEquals(next, service.Current), "当前流程方法 RequestChange 后 Current 不正确");
         Assert(log.Text == "Enter:Menu;Exit:Menu;Enter:Game;", $"当前流程方法请求切换顺序不正确: {log.Text}");
+    }
+
+    private static async Task VerifyTransitionLimitBoundaryAsync()
+    {
+        var service = new ProcedureService();
+        var (first, last) = CreateTransitionChain(ExpectedTransitionLimit);
+
+        await service.ChangeAsync(first);
+
+        Assert(first.EnterCount + last.EnterCount == ExpectedTransitionLimit, "切换链未完成恰好 64 次进入");
+        Assert(ReferenceEquals(service.Current, last) && !service.IsChanging, "合法切换链的最后状态未提交");
+    }
+
+    private static async Task VerifyDirectTransitionLimitAsync()
+    {
+        var service = new ProcedureService();
+        var (first, last) = CreateTransitionChain(ExpectedTransitionLimit + 1);
+        int notifications = 0;
+        service.RequestedChangeFailed += _ => notifications++;
+
+        ProcedureChangeException failure = await AssertThrowsAsync<ProcedureChangeException>(
+            () => service.ChangeAsync(first), "超出切换上限没有拒绝下一次请求");
+
+        AssertTransitionLimit(service, first, last, failure);
+        Assert(notifications == 0, "直接切换的失败错误触发了请求通知");
+#if DEBUG
+        var snapshot = service.GetDebugSnapshot();
+        Assert(snapshot.LastResult == ProcedureDebugResult.Rejected && snapshot.LastFailure?.Contains("64") == true,
+            "Debug 快照没有记录切换上限拒绝");
+#endif
+        await service.ChangeAsync(new RecordingProcedure("Recovered"));
+        Assert(service.Current?.Name == "Recovered" && first.EnterCount == ExpectedTransitionLimit / 2,
+            "直接恢复失败或重放了丢弃的请求");
+    }
+
+    private static async Task VerifyRequestedTransitionLimitAsync()
+    {
+        var service = new ProcedureService();
+        var original = new CommandProcedure("Menu", new ProcedureLog());
+        var (first, last) = CreateTransitionChain(ExpectedTransitionLimit + 1);
+        int notifications = 0;
+        Task? recovery = null;
+        service.RequestedChangeFailed += failure =>
+        {
+            notifications++;
+            AssertTransitionLimit(service, first, last, failure);
+            recovery = service.ChangeAsync(new RecordingProcedure("Recovered"));
+        };
+        await service.ChangeAsync(original);
+
+        original.RequestNext(first);
+
+        Assert(notifications == 1, "超限请求没有准确通知一次");
+        Assert(recovery is not null, "失败通知未能发起显式恢复");
+        await recovery!;
+        Assert(service.Current?.Name == "Recovered" && first.EnterCount == ExpectedTransitionLimit / 2,
+            "请求恢复失败或重放了丢弃的请求");
+    }
+
+    private static void AssertTransitionLimit(
+        ProcedureService service, ChainedProcedure first, ChainedProcedure last, ProcedureChangeException failure)
+    {
+        Assert(failure.Phase == ProcedureChangePhase.Requesting && failure.ProcedureName == first.Name,
+            "超限失败未报告被拒绝的目标及请求阶段");
+        Assert(first.EnterCount + last.EnterCount == ExpectedTransitionLimit, "切换次数越过上限或提前终止");
+        Assert(last.ExitCount == last.EnterCount - 1, "拒绝超限请求前退出了最后成功进入的流程");
+        Assert(ReferenceEquals(service.Current, last) && last.Context.IsActive && !last.Context.LifetimeToken.IsCancellationRequested,
+            "超限后最后一次激活没有保持有效");
+        Assert(!service.IsChanging, "超限异常出现时 IsChanging 尚未复位");
+    }
+
+    private static (ChainedProcedure First, ChainedProcedure Last) CreateTransitionChain(int requestedEntries)
+    {
+        int entered = 0;
+        bool ShouldRequestNext() => ++entered < requestedEntries;
+        var first = new ChainedProcedure("ChainA", ShouldRequestNext);
+        var last = new ChainedProcedure("ChainB", ShouldRequestNext);
+        first.Next = last;
+        last.Next = first;
+        return (first, last);
     }
 
     private static async Task VerifyFirstRequestedChangeWinsAsync()
@@ -616,6 +700,21 @@ public sealed partial class ProcedureRegression : Node
             ExitCount++;
             _log?.Append($"Exit:{Name};");
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class ChainedProcedure(string name, Func<bool> shouldRequestNext) : RecordingProcedure(name)
+    {
+        public IProcedure Next { get; set; } = null!;
+        public ProcedureContext Context { get; private set; } = null!;
+
+        public override Task EnterAsync(ProcedureContext context)
+        {
+            Context = context;
+            Task entered = base.EnterAsync(context);
+            if (shouldRequestNext())
+                context.RequestChange(Next);
+            return entered;
         }
     }
 

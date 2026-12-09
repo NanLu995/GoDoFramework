@@ -90,6 +90,8 @@ projectile.Launch(direction * speed);
 
 `Acquire()` 先把节点加入给定父节点，再调用 `OnAcquire()`，因此回调中可以安全访问树和父级相关状态。父节点必须是仍然有效、且未进入删除队列的 Godot Node。
 
+等 `Acquire()` 成功返回后再归还节点。在 `OnAcquire()` 内归还当前节点会返回 `false`。如果初始化无法完成，可以抛出异常，由池清理该节点。
+
 把通用复位放进 `OnAcquire()`，把本次发射的参数通过明确方法设置。不要让 Pool 知道速度、伤害或阵营等玩法概念。
 
 ## 4. 使用结束后归还

@@ -132,10 +132,13 @@ Procedure 模块本身不直接依赖 Scene、UI、Audio、Save 等具体服务�
 
 `ChangeAsync` 不允许重入。流程内部或当前流程暴露给 UI 的业务方法需要切换流程时，应调用 `ProcedureContext.RequestChange(next)`。请求不会递归执行；ProcedureService 会在当前 Enter / Exit 或当前调用边界安全结束后串行处理。每次 Procedure 激活只接受第一个请求，后续请求不会覆盖目标；`TryRequestChange` 会以 `false` 明确返回拒绝结果。
 
+一次连续切换最多完成 64 次进入，初始请求计一次。连续请求在第 65 次进入前被拒绝，最后一次成功进入的流程和它的 Context 保持有效。业务可检查请求链并通过新的 `ChangeAsync` 显式恢复。
+
 ## 失败语义
 
 - `next == null`：抛出 `ArgumentNullException`。
 - 已有切换正在执行时直接调用 `ChangeAsync`：抛出 `ProcedureChangeException`。
+- 连续切换超限：在退出最后成功的流程之前抛出 `ProcedureChangeException`，`Phase` 为 `Requesting`，`ProcedureName` 指向被拒绝的下一流程。直接调用的任务传播异常，Context 发起的请求在状态复位后触发 `RequestedChangeFailed` 并向 ErrorHub 报告。
 - 旧流程 `ExitAsync` 失败：抛出 `ProcedureChangeException`，不进入新流程，`Current` 保持旧流程。
 - 新流程 `EnterAsync` 失败：抛出 `ProcedureChangeException`，`Current` 为 `null`。
 - `EnterAsync` 或 `ExitAsync` 内部异常会作为 `ProcedureChangeException.InnerException` 保留。
@@ -192,6 +195,7 @@ Verification/Automated/ProcedureRegression.tscn
 - `ProcedureContext` 获取已注册服务。
 - `EnterAsync` 内部通过 `RequestChange` 请求后续流程。
 - 当前流程方法通过 `RequestChange` 请求切换。
+- 恰好达到连续切换上限仍成功。超限保留最后一次激活，已经丢弃的请求在显式恢复后不会重放。覆盖直接调用、Context 请求及其失败通知。
 - 进入或退出失败后清理待处理请求。
 - Shutdown 取消尚未完成的异步切换。
 - 泛型入口在线程验证前不创建流程。

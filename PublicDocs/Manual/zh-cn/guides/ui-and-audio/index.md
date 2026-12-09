@@ -85,7 +85,7 @@ public async Task EnterAsync(ProcedureContext context)
 }
 ```
 
-`UiScope.Dispose()` 只能在 Godot 主线程调用，可安全重复释放；界面已由其他路径关闭时也会正常完成。非 Procedure 所有者仍可直接保存节点并通过 `Close`/`TryClose` 对称清理。
+`UiScope.Dispose()` 只能在 Godot 主线程调用，可安全重复释放。在 GoDo 的 UI 服务中，按 `UiId` 得到的 Scope 只负责本次打开。界面关闭后，即使同一节点从缓存重新打开，旧 Scope 也只结束旧所有权。每次打开都保存自己的 Scope。非 Procedure 所有者也可以保存节点并通过 `Close` 或 `TryClose` 清理当前界面。
 
 受管理界面应通过 `Close()` 或 `TryGoBack()` 退出，不要直接 `QueueFree()` 或 `RemoveChild()`。如果界面被外部释放，UiService 会在下一次操作时清理失效记录、恢复前一个有效 View，并回收空的 Modal Host；直接移除或重挂载仍会绕过正常所有权与返回顺序。View 被覆盖时只是隐藏，节点状态和内存仍保留；不要无限堆叠深层 View。
 
@@ -267,6 +267,16 @@ if (result.Status == SfxPlaybackStatus.GlobalCapacityReached ||
 
 成功结果提供 `SfxPlaybackHandle`。循环 AudioStream 不会自然触发 Finished，应保存 Handle 并调用 `TryStopSfx(handle)`；自然结束、停止、被抢占或服务退出后，`IsSfxPlaying(handle)` 和重复停止都返回 `false`。`StopAllSfx()` 仍用于流程退出时的统一清理。
 
+### 离开场景时自动停止循环音效
+
+关卡警报等非空间循环音效可以绑定到场景根或其他已入树的节点。
+
+```csharp
+var alarm = await audio.PlaySfxAsync(alarmLoopKey, new SfxPlaybackOptions(), levelRoot);
+```
+
+`levelRoot` 退树时，已播放的警报会停止并归还 Voice。如果仍在加载，预占名额会立即释放，原等待在共享加载完成后以 `OperationCanceledException` 结束。需要提前停止时，用返回的有效句柄调用 `TryStopSfx`。
+
 ### 播放静态世界坐标 3D 音效
 
 爆炸、命中点和落地声可以提交世界坐标，并显式给出最大可听距离：
@@ -337,7 +347,7 @@ audio.SetVolume(AudioGroup.Sfx, settings.SfxVolume);
 - Crossfade 任务被取消：更新的播放请求取代了它，或调用方/Stop/框架生命周期发出了取消；按流程所有权处理，不要当作资源损坏。
 - SFX 返回 false：兼容入口容量已满，或其待加载预占被高级请求取代；可跳过非关键声音。需要区分原因时使用结构化受控入口。
 - 第一次大规模 SFX 仍然卡顿：在副本加载流程调用 `PrepareSfxAsync`，并把非空间/3D Voice 分别预热到实测预算；不要仅提高最大容量。
-- 循环 SFX 永不归还：循环流不会自然 Finished，保存成功结果的 Handle 并在所有权结束时调用 `TryStopSfx`。
+- 循环 SFX 持续占用 Voice：绑定节点退树时可自动停止，也可以保留 Handle 并调用 `TryStopSfx`。
 - 重启后音量恢复默认：只调用 SetVolume 没有通过 SettingsService 保存。
 - 3D 声音听起来没有位置：确认使用 `PlaySfx3DAsync` 或 `PlaySfx3DFollowAsync`、Viewport 有活动 Listener，且坐标、`UnitSize`、`MaxDistance` 与游戏世界尺度匹配。
 - 移动物体的 3D 声音留在旧位置：静态入口只采样提交时坐标；持续移动声应使用 `PlaySfx3DFollowAsync`，并确认请求没有因跟随预算或目标生命周期被拒绝。

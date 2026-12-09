@@ -152,7 +152,12 @@ string count = localization.TranslatePlural(
     "INVENTORY.ITEM_COUNT",
     "INVENTORY.ITEM_COUNT_PLURAL",
     itemCount);
+string displayCount = localization.Format(count, itemCount);
 ```
+
+在翻译里用 `{0}` 标记数量的位置。对数字和日期调用 `Format` 时，格式随玩家选择的 Locale 变化。模板写错会抛出 `FormatException`，应在内容验收时检查各语言的占位符。
+
+验证 `{0:F2}` 或 `{0:MMMM}` 时，请切到真实目标语言并关闭伪本地化。Godot 伪本地化可能改写占位符内的格式字符。
 
 不要以英文原句作为键。普通 Control 优先使用 Godot 自动翻译；运行时拼接、缓存文本和非 Control 内容在 `LocaleChangedEvent` 后刷新。
 

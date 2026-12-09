@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Godot;
 using GoDo;
 
@@ -15,8 +14,7 @@ internal sealed partial class Demo3DFlowCoordinator : Node
 
     private IProcedureService? _procedures;
     private InputEventJoypadButton? _cancelBinding;
-    private readonly HashSet<PauseRequest> _pauseRequests = new();
-    private bool _pausedBeforeRequests;
+    private ScenePauseController? _pauseController;
 
     public static void EnsureInstalled(SceneTree tree)
     {
@@ -30,10 +28,12 @@ internal sealed partial class Demo3DFlowCoordinator : Node
                 $"SceneTree.Root 已存在同名节点: {CoordinatorName}");
         }
 
+        ScenePauseController pauseController = ScenePauseController.Install(tree);
         tree.Root.AddChild(new Demo3DFlowCoordinator
         {
             Name = CoordinatorName,
             ProcessMode = ProcessModeEnum.Always,
+            _pauseController = pauseController,
         });
     }
 
@@ -52,11 +52,7 @@ internal sealed partial class Demo3DFlowCoordinator : Node
         _procedures = null;
         RemoveControllerBinding(CancelAction, _cancelBinding);
         _cancelBinding = null;
-        if (_pauseRequests.Count > 0)
-        {
-            _pauseRequests.Clear();
-            GetTree().Paused = _pausedBeforeRequests;
-        }
+        _pauseController = null;
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -91,30 +87,11 @@ internal sealed partial class Demo3DFlowCoordinator : Node
         binding.Dispose();
     }
 
-    internal static IDisposable AcquirePause(SceneTree tree)
+    internal static IDisposable AcquirePause(SceneTree tree, Node? owner = null)
     {
-        Demo3DFlowCoordinator coordinator = tree.Root.GetNodeOrNull<Demo3DFlowCoordinator>(CoordinatorName) ??
+        ScenePauseController controller = tree.Root.GetNodeOrNull<Demo3DFlowCoordinator>(CoordinatorName)?._pauseController ??
             throw new InvalidOperationException("Demo3D 流程协调器尚未安装。");
-        if (coordinator._pauseRequests.Count == 0)
-        {
-            coordinator._pausedBeforeRequests = tree.Paused;
-            tree.Paused = true;
-        }
-
-        var request = new PauseRequest(coordinator);
-        coordinator._pauseRequests.Add(request);
-        return request;
-    }
-
-    private void ReleasePause(PauseRequest request)
-    {
-        if (_pauseRequests.Remove(request) && _pauseRequests.Count == 0)
-            GetTree().Paused = _pausedBeforeRequests;
-    }
-
-    private sealed class PauseRequest(Demo3DFlowCoordinator owner) : IDisposable
-    {
-        public void Dispose() => owner.ReleasePause(this);
+        return controller.Acquire(owner);
     }
 
     private async void OnRequestedChangeFailed(ProcedureChangeException exception)

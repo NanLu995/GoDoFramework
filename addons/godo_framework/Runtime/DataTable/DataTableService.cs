@@ -119,7 +119,7 @@ public sealed partial class DataTableService : Node, IDataTableService
                 object table;
                 try
                 {
-                    table = tableDefinition.Load(artifactPath) ??
+                    table = tableDefinition.Load(artifactPath, manifestTable.ExpectedPayloadHash) ??
                         throw new InvalidDataException("生成的 DataTable 解码器返回了 null。");
                 }
                 catch (Exception exception) when (exception is not DataTableLoadException)
@@ -326,6 +326,7 @@ public sealed partial class DataTableService : Node, IDataTableService
     {
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var artifacts = new HashSet<string>(StringComparer.Ordinal);
+        bool? hasPayloadHash = null;
         foreach (DataTableManifestTable table in tables)
         {
             if (string.IsNullOrWhiteSpace(table.Id))
@@ -345,6 +346,21 @@ public sealed partial class DataTableService : Node, IDataTableService
                 throw new DataTableLoadException(
                     dataSetId,
                     $"DataTable Manifest 产物文件名重复：{table.Artifact}");
+            }
+
+            bool present = table.PayloadSha256.ValueKind != JsonValueKind.Undefined;
+            hasPayloadHash ??= present;
+            if (present != hasPayloadHash)
+                throw new DataTableLoadException(dataSetId, $"Manifest 表 {table.Id} 的 payload_sha256 与同数据集其他表不一致，须为每张表提供摘要。");
+            if (present)
+            {
+                string? digest = table.PayloadSha256.ValueKind == JsonValueKind.String
+                    ? table.PayloadSha256.GetString()
+                    : null;
+                if (digest is not { Length: 64 } || digest.AsSpan().IndexOfAnyExcept("0123456789abcdef") >= 0)
+                    throw new DataTableLoadException(dataSetId, $"Manifest 表 {table.Id} 的 payload_sha256 必须是 64 位小写十六进制 SHA-256。");
+
+                table.ExpectedPayloadHash = Convert.FromHexString(digest);
             }
         }
     }

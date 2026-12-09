@@ -33,12 +33,13 @@ public sealed partial class CameraServiceRegression : Node
             Run("活动 Rig 失效后清理状态", VerifyInvalidActiveRigIsPruned);
             Run("注销活动 Rig 后回退同 ID 实例", VerifyActiveUnregisterFallsBackToOlderRegistration);
             Run("CameraRig 随节点生命周期注册注销", VerifyCameraRigNodeLifecycle);
+            Run("CameraRig 重入时仍拒绝同场景重复 ID", VerifyCameraRigReentryRejectsDuplicate);
             Run("关闭服务清空状态", VerifyShutdownClearsState);
             Run("默认镜头 ID 拒绝", VerifyDefaultCameraIdRejection);
             Run("未知镜头失败", VerifyUnknownCameraFailure);
 
             _service.Shutdown();
-            GD.Print($"[CameraServiceRegression] PASS ({_passed}/16)");
+            GD.Print($"[CameraServiceRegression] PASS ({_passed}/17)");
             GetTree().Quit(0);
         }
         catch (Exception exception)
@@ -240,21 +241,59 @@ public sealed partial class CameraServiceRegression : Node
         try
         {
             AddChild(scope);
-            scope.AddChild(rig);
-
             CameraId id = CameraId.Create("lifecycle");
-            _service.ActivatePrimary(id);
-            Assert(rig.ActivateCount == 1, "CameraRig 进入树后没有自动注册");
 
-            scope.RemoveChild(rig);
-            Assert(_service.ActivePrimary is null, "CameraRig 退出树后没有注销活动实例");
-            AssertThrows<CameraOperationException>(
-                () => _service.ActivatePrimary(id),
-                "CameraRig 退出树后仍可被激活");
+            for (int entry = 1; entry <= 3; entry++)
+            {
+                scope.AddChild(rig);
+                Assert(rig.ReadyCount == entry, "CameraRig 入树时没有重新初始化后端");
+                Assert(_service.ActivePrimary is null, "CameraRig 入树时擅自成为活动镜头");
+                _service.ActivatePrimary(id);
+                Assert(rig.ActivateCount == entry, "CameraRig 入树后没有注册为可激活实例");
+
+                scope.RemoveChild(rig);
+                Assert(rig.ExitCount == entry, "CameraRig 退树时没有清理后端");
+                Assert(_service.ActivePrimary is null, "CameraRig 退树后没有注销活动实例");
+                AssertThrows<CameraOperationException>(
+                    () => _service.ActivatePrimary(id),
+                    "CameraRig 退树后仍可被激活");
+            }
         }
         finally
         {
             rig.Free();
+            scope.Free();
+        }
+    }
+
+    private void VerifyCameraRigReentryRejectsDuplicate()
+    {
+        var scope = new Node { Name = "DuplicateLifecycleScene" };
+        var original = new LifecycleCameraRig { RigId = "duplicate-lifecycle" };
+        var registered = new LifecycleCameraRig { RigId = original.RigId };
+        try
+        {
+            AddChild(scope);
+            scope.AddChild(original);
+            scope.RemoveChild(original);
+            scope.AddChild(registered);
+            scope.AddChild(original);
+            CameraId id = CameraId.Create(original.RigId);
+            _service.ActivatePrimary(id);
+            Assert(registered.ActivateCount == 1 && original.ActivateCount == 0,
+                "重入的重复 Rig 覆盖了已注册实例");
+
+            scope.RemoveChild(original);
+            Assert(_service.ActivePrimary == id, "失败 Rig 的注销影响了活动实例");
+            scope.RemoveChild(registered);
+            scope.AddChild(original);
+            _service.ActivatePrimary(id);
+            Assert(original.ActivateCount == 1, "重复 ID 解除后原 Rig 无法重新注册");
+        }
+        finally
+        {
+            original.Free();
+            registered.Free();
             scope.Free();
         }
     }
@@ -390,6 +429,12 @@ public sealed partial class CameraServiceRegression : Node
     private sealed partial class LifecycleCameraRig : CameraRig
     {
         public int ActivateCount { get; private set; }
+        public int ReadyCount { get; private set; }
+        public int ExitCount { get; private set; }
+
+        protected override void OnRigReady() => ReadyCount++;
+
+        protected override void OnRigExitTree() => ExitCount++;
 
         protected override void ActivateRig() => ActivateCount++;
 

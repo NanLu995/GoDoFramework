@@ -51,4 +51,7 @@ public enum SaveOperation
 
     /// <summary>恢复专用迁移备份。</summary>
     RestoreMigrationBackup,
+
+    /// <summary>检查槽位文件是否存在。</summary>
+    Exists,
 }

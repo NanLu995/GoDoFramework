@@ -2,7 +2,7 @@
 
 ## 定位与优势
 
-ResourceHub 是 Scene、Audio、UI、Config 等模块共享的 Godot Resource 加载入口。它统一 `ResourceKey`、类型检查、线程化加载、进度、并发请求合并与主线程完成语义，同时继续使用 Godot `CacheMode.Reuse`，不建立第二套缓存。
+ResourceHub 是 Scene、Audio、UI、Config 等模块共享的 Godot Resource 加载入口。它统一 `ResourceKey`、类型检查、线程化加载、进度、并发请求合并与主线程完成语义。公开加载方法使用 Godot 的 `CacheMode.Reuse`。ConfigHub 重读候选通过内部同步入口使用 `CacheMode.IgnoreDeep`，沿用资源验证和同键异步冲突检查。ResourceHub 不建立第二套缓存。
 
 使用前必须由 `GoDoRuntime.tscn` Autoload 完成初始化；所有公共 API 只能从 Godot 主线程调用。
 
@@ -99,6 +99,8 @@ private void OnProgressChanged(float progress)
 
 `Status` 为 `Loading`、`Completed` 或 `Failed`，`Progress` 范围为 0–1。进度和 Completion 都由 GoDoRuntime 每帧轮询并在 Godot 主线程触发；进度监听者异常会交给 ErrorHub，不阻断加载。
 
+调用方需要取消自己的等待时，从主线程使用 `await operation.WaitAsync(cancellationToken)`。取消时以携带该令牌的 `OperationCanceledException` 结束本次等待，即使调用时资源已完成。其他等待者和 Godot 底层加载继续执行。若当前调用方订阅了进度，在 `finally` 中解绑。完全等待共享结果时可继续使用 `Completion`。
+
 ## 并发与 Shutdown
 
 - 同一 ResourceKey、同一类型的并发请求返回同一个操作实例。
@@ -130,13 +132,13 @@ CoreProbe 可在普通 .NET 下验证资源键的规范化与拒绝、映射覆�
 
 `Verification/Automated/ResourceRegistryRegression.tscn` 验证未加载状态、清单加载、获取成功、获取失败、`TryGetKey`、重复 ID 覆盖、合并加载和清空语义。
 
-`Verification/Automated/ResourceHubRegression.tscn` 复用现有强类型 `.tres`，验证同步加载、无效与缺失资源、同步类型不匹配、异步请求合并且不重置诊断存活时间、同路径类型冲突、异步期间同步冲突、进度监听者异常隔离、完成发布前清理活动表、错误线程不污染诊断，以及 Shutdown 取消、底层请求收尾和重新初始化。
+`Verification/Automated/ResourceHubRegression.tscn` 复用现有强类型 `.tres`，验证同步加载、无效与缺失资源、同步类型不匹配、异步请求合并且不重置诊断存活时间、同路径类型冲突、异步期间同步冲突、进度监听者异常隔离、独立取消、全部等待取消后的失败重试、完成发布前清理活动表、错误线程不污染诊断，以及 Shutdown 取消、底层请求收尾和重新初始化。
 
 ```powershell
 & $env:GODOT_PATH --headless --path . Verification/Automated/ResourceHubRegression.tscn
 ```
 
-ResourceHub runner 已通过 `dotnet build` 编译，并在项目声明的 Godot Mono Headless 版本中完成 9/9 项验证；成功退出码为 0，失败退出码为 1。
+ResourceHub runner 已通过编译和 Godot Mono Headless Debug 11/11 项验证。成功退出码为 0，失败退出码为 1。
 
 ## 不负责的能力
 

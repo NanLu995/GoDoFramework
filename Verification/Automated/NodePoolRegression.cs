@@ -34,6 +34,8 @@ public sealed partial class NodePoolRegression : Node
             Run("构造拒绝非主线程", VerifyConstructorThreadGuard);
             Run("拒绝等待删除的父节点", VerifyQueuedParent);
             Run("Acquire 回调异常清理", VerifyAcquireCallbackFailure);
+            Run("OnAcquire 期间拒绝提前归还", VerifyReturnDuringAcquire);
+            Run("回调关闭后池不能重新接收当前节点", VerifyCloseDuringCallbacks);
             Run("Release 回调异常清理", VerifyReleaseCallbackFailure);
             Run("外部 QueueFree 清理", VerifyExternalQueueFree);
             Run("Dispose 拒绝回调重入", VerifyDisposeReentrancy);
@@ -201,6 +203,44 @@ public sealed partial class NodePoolRegression : Node
         AssertEqual(0, pool.ActiveCount, "OnAcquire 异常后仍有活动节点");
         AssertEqual(0, pool.IdleCount, "OnAcquire 异常节点进入了空闲区");
         Assert(node.IsQueuedForDeletion(), "OnAcquire 异常节点没有释放");
+    }
+
+    private void VerifyReturnDuringAcquire()
+    {
+        using var pool = new NodePool<PoolRegressionNode>(TestNodeScene, idleCapacity: 1);
+        PoolRegressionNode node = pool.Acquire(this);
+        pool.Release(node);
+
+        bool returnedDuringAcquire = false;
+        node.AcquireAction = () => returnedDuringAcquire = pool.Release(node);
+        PoolRegressionNode first = pool.Acquire(this);
+        Assert(!returnedDuringAcquire, "OnAcquire 返回前节点已被归还");
+        Assert(ReferenceEquals(node, first) && ReferenceEquals(first.GetParent(), this), "借出的节点已离开场景树");
+        AssertEqual(1, pool.ActiveCount, "首次借出的节点未登记为活动");
+        AssertEqual(0, pool.IdleCount, "仍在借出的节点进入空闲区");
+
+        PoolRegressionNode second = pool.Acquire(this);
+        Assert(!ReferenceEquals(first, second), "同一节点被借给两个调用方");
+        Assert(pool.Release(first) && pool.Release(second), "两个已完成的租借应能正常归还");
+    }
+
+    private void VerifyCloseDuringCallbacks()
+    {
+        using var acquiring = new NodePool<PoolRegressionNode>(TestNodeScene);
+        PoolRegressionNode node = acquiring.Acquire(this);
+        acquiring.Release(node);
+        node.AcquireAction = acquiring.Dispose;
+        AssertThrows<ObjectDisposedException>(() => acquiring.Acquire(this), "回调关闭后 Acquire 仍借出节点");
+        AssertEqual(0, acquiring.ActiveCount, "回调关闭后残留活动租借");
+        AssertEqual(2, node.ReleaseCount, "关闭没有清理已运行的 OnAcquire，或重复清理了节点");
+        Assert(node.GetParent() is null && node.IsQueuedForDeletion(), "回调关闭后没有释放节点");
+
+        using var releasing = new NodePool<PoolRegressionNode>(TestNodeScene);
+        PoolRegressionNode second = releasing.Acquire(this);
+        second.ReleaseAction = releasing.Dispose;
+        Assert(releasing.Release(second), "OnRelease 中关闭对象池后仍应完成当前节点清理");
+        AssertEqual(0, releasing.IdleCount, "已关闭的对象池重新缓存了归还节点");
+        Assert(second.IsQueuedForDeletion(), "关闭后归还节点没有释放");
     }
 
     private void VerifyReleaseCallbackFailure()

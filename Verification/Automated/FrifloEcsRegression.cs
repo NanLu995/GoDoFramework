@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using Friflo.Engine.ECS;
 using Friflo.Engine.ECS.Systems;
 using Godot;
@@ -12,10 +13,16 @@ namespace GoDoFramework.Verification;
 /// <summary>Friflo ECS 场景级宿主生命周期与帧阶段语义的无交互回归入口。</summary>
 public sealed partial class FrifloEcsRegression : Node
 {
+#if DEBUG
+    private const int ExpectedCount = 11;
+#else
+    private const int ExpectedCount = 9;
+#endif
+
     private int _passed;
 
     /// <inheritdoc />
-    public override void _Ready()
+    public override async void _Ready()
     {
         try
         {
@@ -25,10 +32,17 @@ public sealed partial class FrifloEcsRegression : Node
             Run("初始化后拒绝更改阶段", VerifyPhaseChangeRejected);
             Run("关闭幂等且拒绝继续访问", VerifyShutdown);
             Run("重新进入场景树创建新 World", VerifyReentryCreatesNewWorld);
+#if DEBUG
             Run("Debug 快照只读采集", VerifyDebugSnapshot);
             Run("Debugger ECS 页面渲染", VerifyDebuggerPage);
+#endif
 
-            GD.Print($"[FrifloEcsRegression] PASS ({_passed}/8)");
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Run("旧 World 的异常原样抛出且不影响新 World", VerifyFailureAfterWorldReplacement);
+            await RunAsync("普通帧更新故障停止并可重建", () => VerifyFaultStopsFramesAsync(EcsUpdatePhase.Process));
+            await RunAsync("物理帧更新故障停止并可重建", () => VerifyFaultStopsFramesAsync(EcsUpdatePhase.Physics));
+
+            GD.Print($"[FrifloEcsRegression] PASS ({_passed}/{ExpectedCount})");
             GetTree().Quit(0);
         }
         catch (Exception exception)
@@ -41,6 +55,13 @@ public sealed partial class FrifloEcsRegression : Node
     private void Run(string name, Action verification)
     {
         verification();
+        _passed++;
+        GD.Print($"[FrifloEcsRegression] PASS: {name}");
+    }
+
+    private async Task RunAsync(string name, Func<Task> verification)
+    {
+        await verification();
         _passed++;
         GD.Print($"[FrifloEcsRegression] PASS: {name}");
     }
@@ -171,6 +192,75 @@ public sealed partial class FrifloEcsRegression : Node
         ReleaseHost(host);
     }
 
+    private async Task VerifyFaultStopsFramesAsync(EcsUpdatePhase phase)
+    {
+        EcsWorldHost host = CreateHost(phase);
+        StringName frame = phase == EcsUpdatePhase.Process ? SceneTree.SignalName.ProcessFrame : SceneTree.SignalName.PhysicsFrame;
+        var exception = new InvalidOperationException($"Expected ECS update failure: {phase}");
+        var failing = new CallbackSystem(() => throw exception);
+        var following = new CountingSystem();
+        EntityStore oldStore = host.Store;
+        SystemRoot oldRoot = host.Systems;
+        try
+        {
+            host.Systems.Add(failing);
+            host.Systems.Add(following);
+            host.Store.CreateEntity(new CounterComponent());
+            host.IsRunning = true;
+            for (int index = 0; index < 4; index++)
+                await ToSignal(GetTree(), frame);
+
+            Assert(host.IsFaulted && !host.IsRunning, "系统异常后宿主没有进入故障停机");
+            Assert(!host.IsProcessing() && !host.IsPhysicsProcessing(), "故障后仍启用帧驱动");
+            Assert(failing.Attempts == 1 && following.UpdateCount == 0, "异常后系统仍在该帧或后续帧执行");
+            Assert(ReferenceEquals(oldStore, host.Store) && ReferenceEquals(oldRoot, host.Systems),
+                "故障 World 没有为诊断保留");
+            AssertThrows<InvalidOperationException>(() => host.IsRunning = true, "故障 World 仍可重新启用");
+
+            RemoveChild(host);
+            Assert(!host.IsInitialized && !host.IsFaulted, "退树没有清理故障 World");
+            AssertThrows<InvalidOperationException>(() => _ = host.Store, "退树后仍能获取故障 World");
+            AddChild(host);
+            Assert(!ReferenceEquals(oldStore, host.Store) && !ReferenceEquals(oldRoot, host.Systems),
+                "重入复用了故障 World");
+            var healthy = new CountingSystem();
+            host.Systems.Add(healthy);
+            host.IsRunning = true;
+            for (int index = 0; index < 3; index++)
+                await ToSignal(GetTree(), frame);
+            Assert(!host.IsFaulted && healthy.UpdateCount > 0, "新 World 没有恢复帧更新");
+        }
+        finally
+        {
+            ReleaseHost(host);
+        }
+    }
+
+    private void VerifyFailureAfterWorldReplacement()
+    {
+        EcsWorldHost host = CreateHost(EcsUpdatePhase.Process);
+        EntityStore original = host.Store;
+        var exception = new ArithmeticException("Expected failure from previous ECS World");
+        try
+        {
+            host.Systems.Add(new CallbackSystem(() =>
+            {
+                RemoveChild(host);
+                AddChild(host);
+                throw exception;
+            }));
+            host.IsRunning = true;
+            ArithmeticException actual = AssertThrows<ArithmeticException>(
+                () => host._Process(0.25d), "更新异常没有传给调用方");
+            Assert(ReferenceEquals(exception, actual), "宿主替换了系统异常");
+            Assert(!host.IsFaulted && !ReferenceEquals(original, host.Store), "旧系统异常影响了新 World");
+        }
+        finally
+        {
+            ReleaseHost(host);
+        }
+    }
+
     private void VerifyDebugSnapshot()
     {
 #if DEBUG
@@ -209,9 +299,11 @@ public sealed partial class FrifloEcsRegression : Node
 #if DEBUG
         EcsWorldHost host = CreateDebugHost();
         EcsWorldHost unmonitoredHost = CreateHost(EcsUpdatePhase.Physics);
-        unmonitoredHost.Systems.Add(new CountingSystem());
+        unmonitoredHost.Systems.Add(new CallbackSystem(() => throw new ArithmeticException("Expected debugger test fault")));
         try
         {
+            unmonitoredHost.IsRunning = true;
+            AssertThrows<ArithmeticException>(() => unmonitoredHost._PhysicsProcess(0.25d), "测试宿主没有抛出异常");
             Assert(!unmonitoredHost.Systems.MonitorPerf, "测试宿主意外预先开启性能监控");
             DebuggerOverlay overlay = GetNode<DebuggerOverlay>("/root/GoDoRuntime/GoDoDebugger");
             Tree navigation = overlay.GetNode<Tree>("Panel/Margin/VBox/Body/Navigation");
@@ -234,6 +326,8 @@ public sealed partial class FrifloEcsRegression : Node
                 "ECS 页面 Entity 汇总没有刷新");
             Assert(FindTreeItemRecursive(worldTree.GetRoot(), host.GetPath().ToString()) is not null,
                 "ECS 页面宿主表没有显示测试宿主");
+            TreeItem? faulted = FindTreeItemRecursive(worldTree.GetRoot(), unmonitoredHost.GetPath().ToString());
+            Assert(faulted?.GetText(2) == "故障停机", "ECS 页面没有区分故障和暂停");
             Assert(FindTreeItemRecursive(systemTree.GetRoot(), nameof(CountingSystem)) is not null,
                 "ECS 页面系统树没有显示测试系统");
             Assert(!unmonitoredHost.Systems.MonitorPerf, "Debugger ECS 页面擅自开启了性能监控");
@@ -308,16 +402,16 @@ public sealed partial class FrifloEcsRegression : Node
         host.Free();
     }
 
-    private static void AssertThrows<TException>(Action action, string message)
+    private static TException AssertThrows<TException>(Action action, string message)
         where TException : Exception
     {
         try
         {
             action();
         }
-        catch (TException)
+        catch (TException exception)
         {
-            return;
+            return exception;
         }
 
         throw new InvalidOperationException(message);
@@ -339,6 +433,17 @@ public sealed partial class FrifloEcsRegression : Node
         {
             UpdateCount++;
             LastDelta = Tick.deltaTime;
+        }
+    }
+
+    private sealed class CallbackSystem(Action callback) : QuerySystem<CounterComponent>
+    {
+        public int Attempts { get; private set; }
+
+        protected override void OnUpdate()
+        {
+            Attempts++;
+            callback();
         }
     }
 

@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using Godot;
 
+#nullable enable
+
 namespace GoDo;
 
 /// <summary>
@@ -94,6 +96,20 @@ public interface ISettingsService
     /// <exception cref="System.ArgumentOutOfRangeException">宽或高不是正数。</exception>
     /// <exception cref="System.InvalidOperationException">当前不在 Godot 主线程，或 GoDoRuntime 尚未初始化。</exception>
     SettingsApplyResult SetResolution(Vector2I resolution);
+
+    /// <summary>在主线程限时试用 Windows 主窗口模式和尺寸，确认前保留当前设置快照。</summary>
+    /// <param name="owner">已进入场景树的设置页节点。节点退树或可见的 CanvasItem 设置页被隐藏时自动回退。</param>
+    /// <param name="mode">要试用的窗口模式。</param>
+    /// <param name="resolution">正数宽高的窗口尺寸。全屏铺满显示器，所选尺寸供窗口化时使用。</param>
+    /// <param name="timeoutSeconds">必须是有限正数，单位为真实秒，游戏暂停时继续计时。</param>
+    /// <returns>用于查询倒计时、确认或取消的对象。平台或服务不支持试用时返回 null。</returns>
+    /// <exception cref="System.ArgumentNullException"><paramref name="owner"/> 为 null。</exception>
+    /// <exception cref="System.ArgumentException"><paramref name="owner"/> 已释放、正在等待释放、尚未进入场景树或为隐藏的 CanvasItem。</exception>
+    /// <exception cref="System.ArgumentOutOfRangeException">模式、尺寸或超时参数无效。</exception>
+    /// <exception cref="System.InvalidOperationException">当前不在主线程、显示设置正在试用或更改、服务已关闭，或系统未应用所选显示设置。</exception>
+    /// <exception cref="System.AggregateException">试用和恢复原窗口状态均失败，包含两次异常。</exception>
+    DisplaySettingsPreview? BeginDisplayPreview(Node owner, SettingsWindowMode mode, Vector2I resolution,
+        double timeoutSeconds = 15) => null;
 
     /// <summary>立即启用或禁用垂直同步。</summary>
     /// <param name="enabled">为 <see langword="true"/> 时启用垂直同步，否则禁用。</param>

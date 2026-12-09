@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import json
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -20,6 +23,7 @@ EXPORT_WRAPPER = (
     / "DataTable"
     / "godo_datatable_export.py"
 )
+COMPILER = EXPORT_WRAPPER.with_name("godo_datatable.py")
 
 
 def run(command: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -148,6 +152,50 @@ binary_format/embed_pck=false
     )
 
 
+def prepare_payload_manifest_probe(project: Path) -> None:
+    base = project / "DataTables" / "Base"
+    schema = ".datatable.schema.json"
+    run([sys.executable, str(COMPILER), "generate", "--schema", str(base / schema)], cwd=project)
+    runtime = base / "Runtime"
+    fixtures = project / "Verification/Automated/Fixtures/DataTableService/ManifestPair"
+    original = (runtime / "manifest.json").read_text(encoding="utf-8")
+
+    with tempfile.TemporaryDirectory(prefix="godo-datatable-variant-") as directory:
+        variant = Path(directory) / "Base"
+        shutil.copytree(base, variant)
+        profile = json.loads((variant / schema).read_text(encoding="utf-8"))
+        table = next(table for table in profile["tables"] if table["id"] == "Item")
+        source = variant / profile["source_directory"] / table["source"]
+        with source.open(encoding="utf-8", newline="") as input_csv:
+            reader = csv.DictReader(input_csv)
+            fields = reader.fieldnames
+            rows = list(reader)
+        next(row for row in rows if row["id"] == "iron_sword")["price"] = "321"
+        with source.open("w", encoding="utf-8", newline="") as output_csv:
+            writer = csv.DictWriter(output_csv, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(rows)
+        run([sys.executable, str(COMPILER), "generate", "--schema", str(variant / schema)], cwd=variant)
+        shutil.copytree(runtime, fixtures / "Mixed")
+        shutil.copy2(variant / "Runtime/Item.gdtb", fixtures / "Mixed/Item.gdtb")
+
+    shutil.copytree(runtime, fixtures / "Legacy")
+    legacy = json.loads(original)
+    for table in legacy["tables"]:
+        del table["payload_sha256"]
+    (fixtures / "Legacy/manifest.json").write_text(json.dumps(legacy), encoding="utf-8")
+
+    for name in ("Malformed", "Incomplete"):
+        manifest = json.loads(original)
+        if name == "Malformed":
+            manifest["tables"][0]["payload_sha256"] = None
+        else:
+            del manifest["tables"][0]["payload_sha256"]
+        path = fixtures / name / "manifest.json"
+        path.parent.mkdir()
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
 def write_manual_instructions(output_root: Path) -> None:
     (output_root / "MANUAL_EXPORT.md").write_text(
         """# DataTable ExportRelease 手动验收
@@ -166,6 +214,7 @@ def write_manual_instructions(output_root: Path) -> None:
 
 ```text
 [DataTableServiceRegression] PASS (14/14)
+[DataTableManifestPairRegression] PASS (5/5)
 ```
 
 发布门禁已在导出前校验 Base DataTable 生成产物；失败时不要跳过校验。
@@ -193,6 +242,7 @@ def main() -> int:
     project.mkdir(parents=True)
     distribution.mkdir()
     copy_probe_project(project)
+    prepare_payload_manifest_probe(project)
     write_manual_instructions(output_root)
 
     run([str(godot), "--headless", "--editor", "--path", str(project), "--quit"], cwd=project)
@@ -224,8 +274,12 @@ def main() -> int:
         raise RuntimeError(f"ExportRelease 可执行文件不存在：{executable}")
 
     result = run([str(executable), "--headless"], cwd=distribution)
-    if "[DataTableServiceRegression] PASS (14/14)" not in result.stdout:
-        raise RuntimeError("导出包未输出 DataTableServiceRegression 成功标记。")
+    for marker in (
+        "[DataTableServiceRegression] PASS (14/14)",
+        "[DataTableManifestPairRegression] PASS (5/5)",
+    ):
+        if marker not in result.stdout:
+            raise RuntimeError(f"导出包未输出成功标记：{marker}")
 
     print(f"[DataTableExportReleaseVerification] PASS: {executable}")
     return 0

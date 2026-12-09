@@ -34,6 +34,7 @@
         "guides/diagnostics/index.md",
         "guides/services-and-events/index.md",
         "guides/scheduler/index.md",
+        "guides/pause/index.md",
         "guides/node-pool/index.md",
         "guides/friflo-ecs/index.md",
         "guides/configuration/index.md",

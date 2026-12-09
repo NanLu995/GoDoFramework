@@ -31,6 +31,12 @@ public sealed partial class UiService : Node
         return IsInstanceValid(view) && TryCloseManaged(view);
     }
 
+    internal void CloseConfiguredOpening(Control view, ulong openingId)
+    {
+        if (_configuredOpenings.TryGetValue(view, out ConfiguredOpening opening) && opening.OpeningId == openingId)
+            TryClose(view);
+    }
+
     /// <inheritdoc />
     public bool TryClose(UiId id)
     {
@@ -343,8 +349,8 @@ public sealed partial class UiService : Node
     private void ReleaseOrFreeView(Control view, bool allowReuse)
     {
         bool reuseInstance =
-            _uiIds.TryGetValue(view, out UiId id) &&
-            _config.TryGet(id, out UiRuntimeConfigEntry entry) &&
+            _configuredOpenings.TryGetValue(view, out ConfiguredOpening opening) &&
+            _config.TryGet(opening.Id, out UiRuntimeConfigEntry entry) &&
             entry.ReuseInstance;
         Exception? releaseException = null;
         if (reuseInstance && view is IPoolable poolable)
@@ -367,7 +373,7 @@ public sealed partial class UiService : Node
             if (parent != null && IsInstanceValid(parent))
                 parent.RemoveChild(view);
             view.Hide();
-            _cache.Store(id, view);
+            _cache.Store(opening.Id, view);
             return;
         }
 
@@ -375,7 +381,7 @@ public sealed partial class UiService : Node
         if (releaseException is not null)
         {
             throw new InvalidOperationException(
-                $"复用 UI 的 OnRelease 执行失败：{id.Value}",
+                $"复用 UI 的 OnRelease 执行失败：{opening.Id.Value}",
                 releaseException);
         }
     }

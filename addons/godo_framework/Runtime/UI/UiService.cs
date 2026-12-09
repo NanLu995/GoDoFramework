@@ -17,11 +17,12 @@ public sealed partial class UiService : Node, IUiService
 {
     private readonly UiLayerController _layers = new();
     private readonly UiConfigRegistry _config = new();
-    private readonly Dictionary<Control, UiId> _uiIds = new();
+    private readonly Dictionary<Control, ConfiguredOpening> _configuredOpenings = new();
     private readonly UiOpenTracker _openTracker = new();
     private readonly UiInstanceCache _cache = new();
     private UiRoot? _root;
     private int _sceneVersion;
+    private ulong _lastOpeningId;
 
     internal void Initialize(UiRoot root)
     {
@@ -46,7 +47,7 @@ public sealed partial class UiService : Node, IUiService
         _layers.Modals.Clear();
         _layers.Overlays.Clear();
         _config.Clear();
-        _uiIds.Clear();
+        _configuredOpenings.Clear();
         _openTracker.Clear();
         _focus.Clear();
 #if DEBUG
@@ -91,9 +92,9 @@ public sealed partial class UiService : Node, IUiService
         _ = _config.Get(id);
 
         int count = 0;
-        foreach (UiId openId in _uiIds.Values)
+        foreach (ConfiguredOpening opening in _configuredOpenings.Values)
         {
-            if (openId == id)
+            if (opening.Id == id)
                 count++;
         }
 
@@ -230,11 +231,11 @@ public sealed partial class UiService : Node, IUiService
     private bool HasOpenInstance(UiId id) => FindTopmostById(id) is not null;
 
     private bool HasId(Control view, UiId id) =>
-        _uiIds.TryGetValue(view, out UiId openId) && openId == id;
+        _configuredOpenings.TryGetValue(view, out ConfiguredOpening opening) && opening.Id == id;
 
     private void RemoveMetadata(Control view, bool preserveFocusState = false)
     {
-        _uiIds.Remove(view);
+        _configuredOpenings.Remove(view);
         if (!preserveFocusState)
             _focus.Forget(view);
 #if DEBUG
@@ -257,4 +258,6 @@ public sealed partial class UiService : Node, IUiService
         if (!IsInsideTree() || !IsInstanceValid(_root) || !_root.IsInitialized)
             throw new InvalidOperationException("UiService 必须完成 UiRoot 初始化后才能使用。");
     }
+
+    private readonly record struct ConfiguredOpening(UiId Id, ulong OpeningId);
 }

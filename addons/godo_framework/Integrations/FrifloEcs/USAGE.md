@@ -59,6 +59,7 @@ public sealed partial class EcsWorldHost : Node
     public EntityStore Store { get; }
     public SystemRoot Systems { get; }
     public bool IsInitialized { get; }
+    public bool IsFaulted { get; }
     public void Shutdown();
 }
 ```
@@ -66,6 +67,7 @@ public sealed partial class EcsWorldHost : Node
 - `Store` 和 `Systems` 只在节点位于场景树且尚未关闭时可用；否则抛出 `InvalidOperationException`。
 - `IsRunning` 默认是 `false`，避免尚未注册业务 System 时产生空转；添加完 System 后必须显式设为 `true`。
 - `IsRunning = false` 会关闭对应 Godot Process，只暂停系统更新，不删除实体或替换 World。
+- `IsFaulted` 表示当前 World 因系统更新异常停机。此时开启 `IsRunning` 会抛出 `InvalidOperationException`。可读取 World 诊断，之后通过退树或 `Shutdown()` 清理。
 - `Shutdown()` 幂等，停止两种 Godot Process 并释放宿主持有的 World 与 SystemRoot 引用。
 - 节点退出后重新进入场景树会创建全新的 World，旧 Entity 不得继续使用。
 
@@ -75,7 +77,7 @@ public sealed partial class EcsWorldHost : Node
 - Friflo `SystemRoot` 3.6.0 不实现 `IDisposable`；关闭依靠停止帧驱动并释放宿主持有的引用。
 - Godot Node、Resource、PhysicsServer 等引擎对象只能在 Godot 主线程适配层访问。并行 Query 只处理线程安全的纯 ECS 数据。
 - Query 中的结构变更必须使用 Friflo `CommandBuffer`，不能直接增加、删除实体或组件。
-- System 抛出的异常不会被宿主吞掉，由 Godot 调用边界继续暴露，避免形成不可见的半更新状态。
+- 系统更新抛出异常时，宿主停止当前 World 的帧驱动，并将原异常交给 Godot 调用边界。已发生的实体变化会留在故障 World 中供诊断。重新进入场景树后，在新 World 注册系统并显式启用。
 - 场景树暂停遵循 Godot Node 的 `ProcessMode`；本集成不覆盖业务节点的暂停策略。
 
 ## 性能与当前边界
@@ -84,7 +86,7 @@ public sealed partial class EcsWorldHost : Node
 
 2026-08-13 Windows、Godot 4.7.1 Mono Headless、.NET 8、Debug、20 个逻辑处理器的单线程 Position/Velocity 查询基准中，1 万实体连续更新 1,000 次平均约 0.044 ms/次，10 万实体连续更新 100 次平均约 0.338 ms/次，两档稳态当前线程托管分配均为 0 B。该数据只代表当前机器的简单纯数据系统，不包含 Godot Node 同步、物理查询、结构变更或渲染，不能作为跨设备性能保证。
 
-Debug 构建启用本集成后，GoDo Debugger 会增加 `运行时 / ECS` 页面。页面汇总有效 `EcsWorldHost`、运行状态、Entity、Archetype 和容量，并显示 System 层级、启用状态、Query Entity 数量，以及可用的最近耗时、更新次数和托管分配。页面只读，不遍历 Entity，不保留历史，最多显示 32 个 World 和 128 个 System。
+Debug 构建启用本集成后，GoDo Debugger 会增加 `运行时 / ECS` 页面。页面汇总有效 `EcsWorldHost`、运行状态、Entity、Archetype 和容量，并显示 System 层级、启用状态、Query Entity 数量，以及可用的最近耗时、更新次数和托管分配。异常停止的 World 标记为“故障停机”。页面只读，不遍历 Entity，不保留历史，最多显示 32 个 World 和 128 个 System。
 
 Friflo 的 System 性能监控有自身运行成本，因此 Debugger 不会调用 `SetMonitorPerf(true)`。需要查看性能列时，由业务在初始化 System 后显式调用 `host.Systems.SetMonitorPerf(true)`；未开启时页面用 `—` 表示，而不是改变运行状态。
 
@@ -96,7 +98,7 @@ Friflo 的 System 性能监控有自身运行成本，因此 Debugger 不会调�
 
 - Friflo 开启：`dotnet build GoDoFramework.csproj -c Debug -p:GoDoIncludeFrifloEcs=true`。
 - 核心隔离：使用 `-p:GoDoIncludeFrifloEcs=false` 编译，确认核心不依赖 Friflo。
-- 生命周期与诊断：运行 `Verification/Automated/FrifloEcsRegression.tscn`，覆盖 Process、Physics、暂停、幂等关闭、重新进入场景树、Debug 注册与快照、性能读取和 Debugger ECS 页面渲染。
+- 生命周期与诊断：运行 `Verification/Automated/FrifloEcsRegression.tscn`，覆盖 Process、Physics、暂停、幂等关闭、重新进入场景树、Debug 注册与快照、性能读取和 Debugger ECS 页面渲染。通过真实普通帧和物理帧验证首次异常后的停机、拒绝重启和新 World 恢复。隔离测试为 Debug 11/11、Windows 托管 Release 9/9，Release 用例只计入运行时检查。
 - 性能：运行 `Verification/Performance/FrifloEcsBenchmark.tscn`，覆盖 1 万/10 万实体稳态更新与当前线程托管分配。
 - 项目依赖：运行 `Verification/Automated/FrifloEcsProjectDependencyRegression.gd`，覆盖直接引用、中央包版本、缺失/错误/变量版本、多个项目、条件引用、损坏 XML、确认安装、非覆盖备份、重复安装拒绝与中央管理写入拦截；`EditorExtensionUiRegression.gd` 验证右侧内嵌管理页、安装按钮和确认预览。
-- Android、其他桌面平台、导出包和大规模实体性能仍待后续验证。
+- Android、其他桌面平台、Native AOT 导出运行和真实场景负载仍待验证。

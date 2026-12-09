@@ -15,6 +15,7 @@ SchedulerService 用于统一管理主线程上的一次性延迟、重复调度
 - 技能冷却、玩法倒计时、UI 延迟和连接超时需要不同暂停/缩放语义。
 - 场景切换时需要取消绑定到旧 Node 的任务。
 - Procedure 等异步流程需要可取消的游戏时间等待。
+- 等待下一条业务事件，并为未收到事件的情况设置超时。
 
 ## 非适用场景
 
@@ -60,6 +61,7 @@ await scheduler.DelayAsync(1.0, ScheduleOptions.RealTime, cancellation.Token);
 | `ScheduleRepeating(intervalSeconds, callback, options)` | 间隔有限且大于 0；callback 非 null | 返回有效句柄；首次执行也等待一个完整间隔，卡帧遗漏周期合并为一次 |
 | `ScheduleRepeating(initialDelaySeconds, intervalSeconds, callback, options)` | 初始延迟有限且不小于 0；间隔有限且大于 0 | 返回有效句柄；首次执行使用独立延迟，后续使用固定间隔 |
 | `DelayAsync(delaySeconds, options, cancellationToken)` | 延迟有限且不小于 0 | 到期时在所选主线程阶段完成；Token、Owner 或框架关闭会使 Task 取消 |
+| `WaitForEventAsync<TEvent>(timeoutSeconds, options, cancellationToken)` | `SchedulerExtensions` 扩展方法；`TEvent` 为实现 `IEventMessage` 的 struct，超时秒数有限且不小于 0 | 返回等待建立后首个派发到该订阅的事件；先到期抛 `TimeoutException`；Token、Owner 或框架关闭会使 Task 取消 |
 
 ### 句柄操作
 
@@ -85,13 +87,17 @@ await scheduler.DelayAsync(1.0, ScheduleOptions.RealTime, cancellation.Token);
 - Owner 退出、显式取消与框架关闭会取消关联异步等待。
 - callback 异常由 ErrorHub 隔离；重复任务发生异常后取消。
 - `CancellationToken` 可从后台线程触发，但取消会在下一次 Scheduler 主线程更新时生效。
-- GoDoRuntime 退出会取消全部任务；尚未完成的 `DelayAsync` 以取消结束。
+- GoDoRuntime 退出会取消全部任务；尚未完成的 `DelayAsync` 和 `WaitForEventAsync` 以取消结束。
+- 先调用 `WaitForEventAsync`，再发起可能同步发布事件的业务操作。每个等待接收一种事件类型，多个同类型等待可以收到同一次广播，业务应为需要独立归属的流程设计事件类型或关联机制。
+- `ScheduleOptions` 的时钟和阶段控制超时，事件沿 `EventChannel` 派发。同一帧内以调度到期、主线程处理取消与事件派发的实际先后结算。结算时解除事件订阅；事件先到时，未到期的任务通过现有 Token 通道在下一次 Scheduler 更新时清理。
 
 完整设计、性能目标和分步验证见 `Docs/02_设计/调度器设计.md`。
 
 ## 性能
 
 人工时钟核心按时间域和阶段维护优先队列。无任务到期时只检查队首，不遍历全部活动任务。目标是在稳定等待帧零托管分配；新建任务和 `DelayAsync` 允许产生必要分配。
+
+每次事件等待建立一个临时订阅、一个现有类型的一次性延迟任务和用于结算的托管对象。等待期间复用事件派发和调度队列，额外轮询为零。优先用于流程交接、UI 或连接超时等低频操作。
 
 Windows、20 逻辑处理器环境的首轮基准中，1,000 个等待任务连续空闲推进和 1,000 个已有任务同轮派发在 Debug/Release 稳态均为零托管分配。10,000 次创建取消约分配 1.125 MB，属于任务条目和队列项的创建成本。完整方法、原始规模、耗时与 Release 运行方式见 `Verification/Performance/README.md`；这些数据不构成跨机器或跨平台保证。
 
@@ -131,7 +137,7 @@ Debug 构建中的 `SchedulerService` 提供 internal 只读快照，包含：
 - Shutdown 取消未完成等待并拒绝新任务；
 - 非法时间参数。
 
-`Verification/Automated/SchedulerRuntimeRegression.tscn` 另验证 Runtime 服务注册、真实 Process/Physics、TimeScale、SceneTree 暂停、10 FPS 持续低帧下重复任务不补发、Owner 与服务退出清理。
+`Verification/Automated/SchedulerRuntimeRegression.tscn` 另验证 Runtime 服务注册、真实 Process/Physics、TimeScale、SceneTree 暂停、10 FPS 持续低帧下重复任务不补发、Owner 与服务退出清理，以及事件的载荷、同帧竞争、非法超时、预取消、后台取消、Owner 退树、框架关闭和超时任务清理。
 
 `Verification/Performance/SchedulerBenchmark.tscn` 验证 1,000 个等待任务的空闲热路径、10,000 次创建取消、队列压缩和 1,000 个任务同轮派发。
 

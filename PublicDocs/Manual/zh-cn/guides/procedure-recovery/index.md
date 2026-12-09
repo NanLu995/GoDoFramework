@@ -59,12 +59,14 @@ context.Events.On<PlayerQuitRequested>(OnPlayerQuitRequested);
 
 Godot 退出时 GoDoRuntime 不会调用当前业务 Procedure 的 `ExitAsync`。退出前必须保存的数据由游戏自己的退出边界主动处理。
 
-## 3. 理解两种失败状态
+## 3. 判断切换在哪个阶段失败
 
 切换顺序是旧流程 Exit，再将 `Current` 清空，然后新流程 Enter：
 
 - 旧流程 Exit 失败：不进入新流程，`Current` 仍是旧流程。
 - 新流程 Enter 失败：旧流程已经退出，`Current` 为 null。
+
+如果两个流程进入时反复请求彼此，单次切换链最多完成 64 次进入，包含最初的流程。超限异常的阶段是 `Requesting`，`Current` 仍是最后成功进入的流程。检查这些流程各自发出的 `RequestChange`，修复循环后可用 `ChangeAsync` 进入明确的恢复流程。
 
 失败边界内通过 `RequestChange` 产生但尚未执行的请求会被丢弃，不会在恢复流程成功后突然执行。
 

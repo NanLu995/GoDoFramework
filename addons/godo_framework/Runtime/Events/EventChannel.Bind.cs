@@ -14,9 +14,11 @@ namespace GoDo
         /// <param name="handler">同步接收事件的回调。</param>
         /// <param name="priority">执行优先级；数值越小越先执行，相同值保持注册顺序。</param>
         /// <exception cref="ArgumentNullException"><paramref name="node"/> 或 <paramref name="handler"/> 为 <see langword="null"/>。</exception>
+        /// <exception cref="InvalidOperationException">Runtime 尚未记录 Godot 主线程，或调用发生在其他线程。</exception>
         public static void Bind<T>(Node node, Action<T> handler, int priority = 0)
             where T : struct, IEventMessage
         {
+            MainThreadGuard.VerifyAccess();
             if (node == null) throw new ArgumentNullException(nameof(node));
             if (handler == null) throw new ArgumentNullException(nameof(handler));
 
@@ -44,7 +46,8 @@ namespace GoDo
 
             void AutoOff()
             {
-                Off<T>(handler);
+                // Godot 可以在 Runtime 已清除主线程记录后发出 TreeExiting。
+                Default.Remove(handler);
                 node.TreeExiting -= AutoOff; // 移除自身，防止多次触发
             }
 

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Godot;
 
@@ -26,8 +28,14 @@ public sealed partial class GoDoRuntime : Node
 #endif
 
     private static GoDoRuntime? _instance;
+    private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource? _stop;
+    private Exception? _earlyStartupError;
+    private Exception? _startupFailure;
+    private int _mainThreadId;
     private bool _subscribed;
     private bool _isShuttingDown;
+    private bool _isCompletingStop;
     private SchedulerService? _schedulerService;
     private SceneService? _sceneService;
     private CameraService? _cameraService;
@@ -70,28 +78,73 @@ public sealed partial class GoDoRuntime : Node
     [Export]
     public NodePath UiRootPath { get; set; } = null!;
 
+    internal Func<RollingFileLogWriter>? CreateFileLogWriter { get; set; }
+
+    /// <summary>等待长期服务注册完成且 GoDoUI 已挂到场景树根节点。</summary>
+    /// <param name="cancellationToken">只取消本次等待，其他等待者和框架启动继续执行。</param>
+    /// <returns>启动成功时完成。启动失败时在回滚后传递原始异常，未就绪即关闭时取消。</returns>
+    public Task WaitUntilReadyAsync(CancellationToken cancellationToken = default) =>
+        _ready.Task.WaitAsync(cancellationToken);
+
+    /// <summary>在 Godot 主线程请求关闭框架。业务收尾应先完成，再等待此方法后退出场景树。</summary>
+    /// <returns>本实例共享的关闭任务，在清理及框架 UI 根退树后完成。若清理步骤失败，任务汇总并传递异常。</returns>
+    /// <exception cref="InvalidOperationException">在运行时入树前或从 Godot 主线程以外请求关闭。</exception>
+    public Task StopAsync()
+    {
+        if (_mainThreadId != System.Environment.CurrentManagedThreadId)
+            throw new InvalidOperationException("只能在 GoDoRuntime 入树后从 Godot 主线程请求关闭。");
+
+        if (_stop is not null)
+            return _stop.Task;
+        if (_instance != this)
+            return Task.CompletedTask;
+
+        _stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        StopMainThreadInvocations();
+        SetProcess(false);
+        Callable.From(() => CompleteStop(releaseNodes: true)).CallDeferred();
+        return _stop.Task;
+    }
+
     /// <inheritdoc />
     public override void _EnterTree()
     {
+        _mainThreadId = System.Environment.CurrentManagedThreadId;
+        if (_ready.Task.IsCompleted)
+        {
+            SetProcess(false);
+            return;
+        }
+
         if (IsInstanceValid(_instance) && _instance != this)
         {
             ErrorHub.Warn(
                 "检测到重复的框架运行时入口，已释放后创建的实例",
                 "Runtime",
                 context: GetPath().ToString());
+            _ready.TrySetCanceled();
             QueueFree();
             return;
         }
 
         _instance = this;
-        MainThreadGuard.Initialize();
-        DiagnosticOutput.SetSink(WriteGodotDiagnostic);
-        ResourceHub.Initialize();
-        _fileLogWriter = new RollingFileLogWriter(
-            ProjectSettings.GlobalizePath("user://logs"));
-        ErrorHub.AddReporter(_fileLogWriter);
-        LogHub.Initialize(_fileLogWriter);
-        _localizationService = new LocalizationService();
+        try
+        {
+            MainThreadGuard.Initialize();
+            DiagnosticOutput.SetSink(WriteGodotDiagnostic);
+            ErrorHub.Initialize();
+            ResourceHub.Initialize();
+            _fileLogWriter = CreateFileLogWriter?.Invoke() ?? new RollingFileLogWriter(
+                ProjectSettings.GlobalizePath("user://logs"));
+            ErrorHub.AddReporter(_fileLogWriter);
+            LogHub.Initialize(_fileLogWriter);
+            _localizationService = new LocalizationService();
+        }
+        catch (Exception exception)
+        {
+            // Children enter after this callback and may still require the main-thread guard during their own setup.
+            _earlyStartupError = exception;
+        }
     }
 
     /// <inheritdoc />
@@ -100,36 +153,44 @@ public sealed partial class GoDoRuntime : Node
         if (_instance != this || _subscribed)
             return;
 
+        if (_earlyStartupError is { } earlyError)
+        {
+            _earlyStartupError = null;
+            FailStartup(earlyError, nameof(_EnterTree));
+            return;
+        }
+        if (_stop is not null)
+            return;
+
         try
         {
             InitializeServices();
+            CallDeferred(MethodName.ReparentUiRoot);
         }
         catch (Exception exception)
         {
-            try
-            {
-                ErrorHub.Fatal(
-                    exception,
-                    module: "Runtime",
-                    context: "GoDoRuntime 初始化失败，已清理半初始化状态");
-            }
-            finally
-            {
-                SetProcess(false);
-                try
-                {
-                    ShutdownFramework();
-                }
-                finally
-                {
-                    QueueFree();
-                }
-            }
+            FailStartup(exception, nameof(_Ready));
+        }
+    }
+
+    private void FailStartup(Exception exception, string stage)
+    {
+        _startupFailure = exception;
+        SetProcess(false);
+        try
+        {
+            ErrorHub.Fatal(exception, module: "Runtime", context: $"Startup/{stage}");
+        }
+        finally
+        {
+            Callable.From(() => ShutdownFramework(releaseNodes: true)).CallDeferred();
         }
     }
 
     private void InitializeServices()
     {
+        VerifyServiceRegistrations();
+
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
         _subscribed = true;
@@ -162,7 +223,6 @@ public sealed partial class GoDoRuntime : Node
             throw new InvalidOperationException("GoDoRuntime 未配置或未能初始化 UiRoot 子节点。");
 
         _uiService.Initialize(_uiRoot);
-        CallDeferred(MethodName.ReparentUiRoot);
 
         foreach (RuntimeModule module in Modules)
             module.Register(this);
@@ -172,8 +232,6 @@ public sealed partial class GoDoRuntime : Node
         _debuggerOverlay = debuggerScene.Instantiate<DebuggerOverlay>();
         AddChild(_debuggerOverlay);
 #endif
-
-        LogHub.Debug("GoDo 运行时初始化完成", "Runtime");
     }
 
     /// <inheritdoc />
@@ -187,15 +245,43 @@ public sealed partial class GoDoRuntime : Node
     /// <inheritdoc />
     public override void _ExitTree()
     {
-        ShutdownFramework();
+        if (_stop is null)
+            ShutdownFramework(releaseNodes: false);
+        else
+            CompleteStop(releaseNodes: false);
     }
 
-    private void ShutdownFramework()
+    private void CompleteStop(bool releaseNodes)
+    {
+        if (_stop is not { } completion || _isShuttingDown || _isCompletingStop)
+            return;
+
+        _isCompletingStop = true;
+        UiRoot? uiRoot = _uiRoot;
+        var failures = new List<Exception>();
+        ShutdownFramework(releaseNodes, failures);
+
+        if (IsInstanceValid(uiRoot) && uiRoot.IsInsideTree() && uiRoot.IsQueuedForDeletion())
+            uiRoot.TreeExited += Finish;
+        else
+            Finish();
+
+        void Finish()
+        {
+            if (failures.Count == 0)
+                completion.TrySetResult();
+            else
+                completion.TrySetException(new AggregateException("GoDoRuntime 关闭失败。", failures));
+        }
+    }
+
+    private void ShutdownFramework(bool releaseNodes, List<Exception>? failures = null)
     {
         if (_instance != this || _isShuttingDown)
             return;
 
         _isShuttingDown = true;
+        StopMainThreadInvocations();
         try
         {
             if (_subscribed)
@@ -206,14 +292,18 @@ public sealed partial class GoDoRuntime : Node
             }
 
             foreach (RuntimeModule module in ShutdownModules)
-                RunShutdownStep(() => module.Stop(this), module.Order.ToString());
+                RunShutdownStep(() => module.Stop(this), module.Order.ToString(), failures);
 
-            RunShutdownStep(Services.Clear, nameof(Services));
-            if (IsInstanceValid(_uiRoot))
-                RunShutdownStep(_uiRoot.QueueFree, nameof(UiRoot));
-            RunShutdownStep(ResourceHub.Shutdown, nameof(ResourceHub));
-            RunShutdownStep(LogHub.Shutdown, nameof(LogHub));
-            RunShutdownStep(ErrorHub.Shutdown, nameof(ErrorHub));
+            RunShutdownStep(Services.Clear, nameof(Services), failures);
+            if (releaseNodes)
+                ReleaseRuntimeNodes(failures);
+            else if (IsInstanceValid(_uiRoot))
+                RunShutdownStep(_uiRoot.QueueFree, nameof(UiRoot), failures);
+            RunShutdownStep(ResourceHub.Shutdown, nameof(ResourceHub), failures);
+            RunShutdownStep(LogHub.Shutdown, nameof(LogHub), failures);
+            RunShutdownStep(ErrorHub.Shutdown, nameof(ErrorHub), failures);
+            if (_fileLogWriter is not null)
+                RunShutdownStep(_fileLogWriter.Dispose, nameof(RollingFileLogWriter), failures);
         }
         finally
         {
@@ -226,10 +316,41 @@ public sealed partial class GoDoRuntime : Node
 #endif
             MainThreadGuard.Reset();
             _isShuttingDown = false;
+            if (_startupFailure is { } startupFailure)
+            {
+                _ready.TrySetException(startupFailure);
+                // The diagnostic already reported this failure, even if no caller waits on readiness.
+                _ = _ready.Task.Exception;
+                _startupFailure = null;
+            }
+            else
+                _ready.TrySetCanceled();
         }
     }
 
-    private static void RunShutdownStep(Action action, string step)
+    private void ReleaseRuntimeNodes(List<Exception>? failures)
+    {
+        foreach (Node child in GetChildren())
+        {
+            if (child is SchedulerService or SceneService or AudioService or DataTableService or UiService or UiRoot
+#if DEBUG
+                or DebuggerOverlay
+#endif
+                )
+                RunShutdownStep(() => DetachAndQueueFree(child), child.GetType().Name, failures);
+        }
+
+        if (IsInstanceValid(_uiRoot) && _uiRoot.IsInsideTree())
+            RunShutdownStep(() => DetachAndQueueFree(_uiRoot), nameof(UiRoot), failures);
+    }
+
+    private static void DetachAndQueueFree(Node node)
+    {
+        node.QueueFree();
+        node.GetParent()?.RemoveChild(node);
+    }
+
+    private static void RunShutdownStep(Action action, string step, List<Exception>? failures)
     {
         try
         {
@@ -237,6 +358,7 @@ public sealed partial class GoDoRuntime : Node
         }
         catch (Exception exception)
         {
+            failures?.Add(exception);
             string context = $"Shutdown/{step}";
             try
             {
@@ -252,12 +374,28 @@ public sealed partial class GoDoRuntime : Node
 
     private void ReparentUiRoot()
     {
-        if (_instance != this || !IsInsideTree() || !IsInstanceValid(_uiRoot))
+        if (_instance != this || _stop is not null || _startupFailure is not null)
             return;
 
-        Window root = GetTree().Root;
-        if (_uiRoot.GetParent() != root)
-            _uiRoot.Reparent(root);
+        try
+        {
+            if (!IsInsideTree() || !IsInstanceValid(_uiRoot))
+                throw new InvalidOperationException("GoDoRuntime 无法挂载 UI 显示根。");
+
+            Window root = GetTree().Root;
+            if (_uiRoot.GetParent() != root)
+                _uiRoot.Reparent(root);
+            if (_uiRoot.GetParent() != root)
+                throw new InvalidOperationException("GoDoRuntime 未能将 UI 显示根挂到场景树根节点。");
+
+            LogHub.Debug("GoDo 运行时初始化完成", "Runtime");
+            if (_stop is null)
+                _ready.TrySetResult();
+        }
+        catch (Exception exception)
+        {
+            FailStartup(exception, nameof(ReparentUiRoot));
+        }
     }
 
     private static void WriteGodotDiagnostic(DiagnosticOutputKind kind, string message)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 
 #nullable enable
@@ -8,10 +9,14 @@ namespace GoDo;
 /// <summary>
 /// 统一的日志调用入口。
 /// <para>Debug 与 Info 用于正常流程的开发诊断，仅限 Godot 主线程，并在 Release 构建中从调用点移除。</para>
+/// <para>ReleaseInfo 按模块显式启用，使用本地滚动文件记录发布版排障所需的低频流程。</para>
 /// <para>Warning、Error 与 Fatal 复用 ErrorHub 的结构化报告和 Reporter 管线。</para>
 /// </summary>
 public static class LogHub
 {
+    private static RollingFileLogWriter? _fileWriter;
+    private static HashSet<string>? _releaseInfoModules;
+
 #if DEBUG
     internal const int DebugHistoryCapacity = 1000;
     internal const int ConsoleOutputLimitPerSecond = 100;
@@ -23,7 +28,6 @@ public static class LogHub
     private static long _consoleOutputWindowStart = Stopwatch.GetTimestamp();
     private static int _consoleOutputCount;
     private static int _suppressedConsoleOutputCount;
-    private static RollingFileLogWriter? _fileWriter;
 
     internal static int DebugHistoryVersion => _debugHistoryVersion;
 #endif
@@ -66,6 +70,47 @@ public static class LogHub
 #if DEBUG
         Write(LogLevel.Info, message, module, context);
 #endif
+    }
+
+    /// <summary>为当前运行时启用或关闭指定模块的发布版信息日志。所有模块默认关闭。</summary>
+    /// <param name="module">区分大小写的稳定模块名。</param>
+    /// <param name="enabled">是否允许该模块写入发布版信息日志。</param>
+    /// <exception cref="ArgumentException"><paramref name="module"/> 为空或全空白。</exception>
+    /// <exception cref="InvalidOperationException">Runtime 尚未记录 Godot 主线程，或调用发生在其他线程。</exception>
+    public static void SetReleaseInfoEnabled(string module, bool enabled)
+    {
+        MainThreadGuard.VerifyAccess();
+        ArgumentException.ThrowIfNullOrWhiteSpace(module);
+
+        if (enabled)
+            (_releaseInfoModules ??= new HashSet<string>(StringComparer.Ordinal)).Add(module);
+        else
+            _releaseInfoModules?.Remove(module);
+    }
+
+    /// <summary>检查指定模块是否启用了发布版信息日志，并已接入文件写入器。可在构造较昂贵的消息前使用。</summary>
+    /// <param name="module">区分大小写的稳定模块名。</param>
+    /// <returns>模块已启用且写入器已接入时返回 true；队列满或磁盘故障仍可能丢弃记录。</returns>
+    /// <exception cref="ArgumentException"><paramref name="module"/> 为空或全空白。</exception>
+    /// <exception cref="InvalidOperationException">Runtime 尚未记录 Godot 主线程，或调用发生在其他线程。</exception>
+    public static bool IsReleaseInfoEnabled(string module)
+    {
+        MainThreadGuard.VerifyAccess();
+        ArgumentException.ThrowIfNullOrWhiteSpace(module);
+        return _fileWriter is not null && _releaseInfoModules?.Contains(module) == true;
+    }
+
+    /// <summary>在 Debug 或 Release 中把低频信息写入已启用模块的本地日志队列。</summary>
+    /// <param name="message">正常流程描述；不能为 null、空或全空白。</param>
+    /// <param name="module">区分大小写的稳定模块名。未启用时忽略信息。</param>
+    /// <param name="context">可选的定位上下文。</param>
+    /// <exception cref="ArgumentException"><paramref name="message"/> 或 <paramref name="module"/> 为空或全空白。</exception>
+    /// <exception cref="InvalidOperationException">Runtime 尚未记录 Godot 主线程，或调用发生在其他线程。</exception>
+    public static void ReleaseInfo(string message, string module, string? context = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(message);
+        if (IsReleaseInfoEnabled(module))
+            _fileWriter!.Write(DateTime.UtcNow, LogLevel.Info, message, module, context);
     }
 
     /// <summary>
@@ -144,19 +189,20 @@ public static class LogHub
 
     internal static void Initialize(RollingFileLogWriter? fileWriter = null)
     {
-#if DEBUG
         MainThreadGuard.VerifyAccess();
         _fileWriter = fileWriter;
+#if DEBUG
         ClearDebugHistory();
 #endif
     }
 
     internal static void Shutdown()
     {
-#if DEBUG
         MainThreadGuard.VerifyAccess();
-        FlushSuppressedConsoleOutput();
         _fileWriter = null;
+        _releaseInfoModules = null;
+#if DEBUG
+        FlushSuppressedConsoleOutput();
         ClearDebugHistory();
 #endif
     }

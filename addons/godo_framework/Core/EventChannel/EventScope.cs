@@ -35,6 +35,7 @@ namespace GoDo
         /// <returns>当前作用域，供链式注册。</returns>
         /// <exception cref="ArgumentNullException"><paramref name="handler"/> 为 <see langword="null"/>。</exception>
         /// <exception cref="ObjectDisposedException">当前作用域已经释放。</exception>
+        /// <exception cref="InvalidOperationException">Runtime 尚未记录 Godot 主线程，或调用发生在其他线程。</exception>
         public EventScope On<T>(Action<T> handler, int priority = 0)
             where T : struct, IEventMessage
         {
@@ -53,6 +54,7 @@ namespace GoDo
         /// <returns>当前作用域，供链式注册。</returns>
         /// <exception cref="ArgumentNullException"><paramref name="handler"/> 为 <see langword="null"/>。</exception>
         /// <exception cref="ObjectDisposedException">当前作用域已经释放。</exception>
+        /// <exception cref="InvalidOperationException">Runtime 尚未记录 Godot 主线程，或调用发生在其他线程。</exception>
         public EventScope Once<T>(Action<T> handler)
             where T : struct, IEventMessage
         {
@@ -69,6 +71,7 @@ namespace GoDo
         /// </summary>
         /// <typeparam name="T">要停止监听的值类型消息。</typeparam>
         /// <param name="handler">注册时使用的同一个委托；为 <see langword="null"/> 时忽略。</param>
+        /// <exception cref="InvalidOperationException">Runtime 尚未记录 Godot 主线程，或调用发生在其他线程。</exception>
         public void Off<T>(Action<T> handler)
             where T : struct, IEventMessage
         {
@@ -77,10 +80,12 @@ namespace GoDo
 
         /// <summary>
         /// 清除所有通过此 Scope 注册的监听。
-        /// 实现 IDisposable，可配合 using 语句使用。
+        /// 可配合 using 语句使用，并在 Runtime 清除主线程记录前释放。
         /// </summary>
+        /// <exception cref="InvalidOperationException">Runtime 尚未记录 Godot 主线程，或调用发生在其他线程。</exception>
         public void Dispose()
         {
+            MainThreadGuard.VerifyAccess();
             if (_disposed) return;
             _disposed = true;
 

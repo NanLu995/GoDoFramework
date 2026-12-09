@@ -43,9 +43,11 @@ public sealed partial class SceneServiceRegression : Node
             await RunAsync("单次请求报告进度", VerifyRequestProgress);
             await RunAsync("离树立即取消并可重新进入", VerifyExitCancellation);
             await RunAsync("挂载期取消保留旧场景", VerifyMountCancellation);
+            await RunAsync("调用方在挂载期取消不提交目标", VerifyCallerCancellationDuringMount);
+            await RunAsync("已排队释放的目标不提交", VerifyQueuedTargetDuringMount);
             await RunAsync("取消后恢复切换", VerifyRecoveryAfterCancellation);
 
-            GD.Print($"[SceneServiceRegression] PASS ({_passed}/8)");
+            GD.Print($"[SceneServiceRegression] PASS ({_passed}/10)");
             GetTree().Quit(0);
         }
         catch (Exception exception)
@@ -125,7 +127,7 @@ public sealed partial class SceneServiceRegression : Node
         SceneRegressionTarget.ConstructedAction = () =>
             instantiatingObserved =
                 _service.GetDebugSnapshot().CurrentPhase == SceneDebugPhase.Instantiating;
-        SceneRegressionTarget.ReadyAction = () =>
+        SceneRegressionTarget.ReadyAction = _ =>
             committingObserved =
                 _service.GetDebugSnapshot().CurrentPhase == SceneDebugPhase.Committing;
 #endif
@@ -173,12 +175,14 @@ public sealed partial class SceneServiceRegression : Node
         Node? oldScene = GetTree().CurrentScene;
         using var cancellation = new CancellationTokenSource();
         Task<Node> change = _service.ChangeAsync(TargetKey, null, cancellation.Token);
+        Task<PackedScene> otherWaiter = ResourceHub.LoadAsync<PackedScene>(TargetKey).WaitAsync();
 
         Assert(_service.IsChanging, "调用方取消测试没有启动场景切换");
         cancellation.Cancel();
-        await AssertThrowsAsync<OperationCanceledException>(
+        OperationCanceledException cancelled = await AssertThrowsAsync<OperationCanceledException>(
             () => change,
             "调用方取消没有抛出 OperationCanceledException");
+        AssertEqual(cancellation.Token, cancelled.CancellationToken, "场景取消没有保留调用方令牌");
 
         Assert(ReferenceEquals(oldScene, GetTree().CurrentScene), "调用方取消后 CurrentScene 发生变化");
         Assert(!_service.IsChanging, "调用方取消后仍处于切换状态");
@@ -189,6 +193,7 @@ public sealed partial class SceneServiceRegression : Node
         AssertEqual(SceneDebugPhase.Loading, snapshot.LastPhase, "调用方取消阶段分类错误");
         Assert(!string.IsNullOrWhiteSpace(snapshot.LastDetail), "调用方取消没有保留诊断详情");
 #endif
+        Assert(GodotObject.IsInstanceValid(await otherWaiter), "场景取消影响了同一资源的其他等待者");
     }
 
     private async Task VerifyRequestProgress()
@@ -257,7 +262,7 @@ public sealed partial class SceneServiceRegression : Node
 #if DEBUG
         bool committingObserved = false;
 #endif
-        SceneRegressionTarget.ReadyAction = () =>
+        SceneRegressionTarget.ReadyAction = _ =>
         {
 #if DEBUG
             committingObserved =
@@ -295,6 +300,78 @@ public sealed partial class SceneServiceRegression : Node
         AssertEqual(SceneDebugPhase.Committing, snapshot.LastPhase, "挂载期取消阶段分类错误");
         Assert(!string.IsNullOrWhiteSpace(snapshot.LastDetail), "挂载期取消没有保留诊断详情");
 #endif
+    }
+
+    private async Task VerifyCallerCancellationDuringMount()
+    {
+        using var cancellation = new CancellationTokenSource();
+        Node? oldScene = GetTree().CurrentScene;
+        SceneRegressionTarget? target = null;
+        int eventsBefore = _changedEventCount;
+        SceneRegressionTarget.ReadyAction = scene =>
+        {
+            target = scene;
+            cancellation.Cancel();
+        };
+
+        try
+        {
+            OperationCanceledException exception = await AssertThrowsAsync<OperationCanceledException>(
+                () => _service.ChangeAsync(TargetKey, null, cancellation.Token),
+                "目标挂载期间触发调用方取消后仍然提交");
+            AssertEqual(cancellation.Token, exception.CancellationToken, "挂载期取消未保留调用方令牌");
+        }
+        finally
+        {
+            SceneRegressionTarget.ReadyAction = null;
+        }
+
+        await VerifyRejectedMountAsync(oldScene, target, eventsBefore);
+#if DEBUG
+        AssertEqual(SceneDebugResult.CallerCanceled, _service.GetDebugSnapshot().LastResult,
+            "挂载期调用方取消被错误分类");
+#endif
+    }
+
+    private async Task VerifyQueuedTargetDuringMount()
+    {
+        Node? oldScene = GetTree().CurrentScene;
+        SceneRegressionTarget? target = null;
+        int eventsBefore = _changedEventCount;
+        SceneRegressionTarget.ReadyAction = scene =>
+        {
+            target = scene;
+            scene.QueueFree();
+        };
+
+        try
+        {
+            SceneChangeException exception = await AssertThrowsAsync<SceneChangeException>(
+                () => _service.ChangeAsync(TargetKey), "已排队释放的目标仍然被提交");
+            AssertEqual(SceneChangePhase.Committing, exception.Phase, "无效目标失败阶段不是 Committing");
+            AssertEqual(TargetKey, exception.Key, "无效目标失败没有保留目标 ResourceKey");
+        }
+        finally
+        {
+            SceneRegressionTarget.ReadyAction = null;
+        }
+
+        await VerifyRejectedMountAsync(oldScene, target, eventsBefore);
+    }
+
+    private async Task VerifyRejectedMountAsync(Node? oldScene, SceneRegressionTarget? target, int eventsBefore)
+    {
+        SceneTree tree = GetTree();
+        Assert(target is not null, "用例没有执行到目标挂载回调");
+        Assert(!_service.IsChanging, "拒绝提交后仍处于切换状态");
+        AssertEqual(0f, _service.Progress, "拒绝提交后进度没有复位");
+        Assert(ReferenceEquals(oldScene, tree.CurrentScene), "拒绝提交后 CurrentScene 发生变化");
+        await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        Assert(ReferenceEquals(oldScene, tree.CurrentScene) && GodotObject.IsInstanceValid(oldScene),
+            "帧末释放后原主场景不再有效");
+        Assert(!GodotObject.IsInstanceValid(target), "拒绝提交后没有释放目标节点");
+        AssertEqual(eventsBefore, _changedEventCount, "拒绝提交错误地广播了成功事件");
     }
 
     private async Task VerifyRecoveryAfterCancellation()

@@ -137,9 +137,16 @@ def validate_default(field: dict[str, Any], table_id: str) -> None:
         raise ValueError(f"{name} 长于 max_length。")
 
 
-def load_profile(path: Path) -> dict[str, Any]:
-    with path.open("r", encoding="utf-8-sig") as stream:
-        profile = json.load(stream)
+def load_profile(path: Path, preview_schema_sha256: str | None = None) -> dict[str, Any]:
+    try:
+        schema_bytes = path.read_bytes()
+    except OSError as error:
+        if preview_schema_sha256 is not None:
+            raise ValueError("无法读取导出预览使用的 Schema，请重新预览。") from error
+        raise
+    if preview_schema_sha256 is not None and hashlib.sha256(schema_bytes).hexdigest() != preview_schema_sha256:
+        raise ValueError("Schema 已变更，请重新预览导出目标。")
+    profile = json.loads(schema_bytes.decode("utf-8-sig"))
     if not isinstance(profile, dict):
         raise ValueError("Schema 根节点必须是对象。")
     missing = SCHEMA_FIELDS - profile.keys()
@@ -188,8 +195,17 @@ def load_profile(path: Path) -> dict[str, Any]:
         )
         if primary_key_field["type"] != "string":
             raise RuntimeError(f"阶段 A 只支持字符串主键：{table['id']}。")
+        member_names: dict[str, str] = {}
         for field in table["fields"]:
-            require_identifier(field.get("name"), f"字段 {table['id']} 名称")
+            field_name = require_identifier(field.get("name"), f"字段 {table['id']} 名称")
+            member_name = pascal_case(field_name)
+            previous_name = member_names.get(member_name)
+            if previous_name is not None:
+                raise ValueError(
+                    f"表 {table['id']} 的字段 {previous_name!r} 和 {field_name!r} "
+                    f"生成相同的 C# 属性 {member_name!r}，名称冲突。"
+                )
+            member_names[member_name] = field_name
             if field["type"] not in SUPPORTED_TYPES:
                 raise RuntimeError(
                     f"字段 {table['id']}.{field['name']} 使用不支持的类型 {field['type']}。"
@@ -457,7 +473,7 @@ def build_ir(profile: dict[str, Any], tables: dict[str, list[dict[str, Any]]]) -
     }
 
 
-def build_binary(table_profile: dict[str, Any], rows: list[dict[str, Any]]) -> bytes:
+def build_binary(table_profile: dict[str, Any], rows: list[dict[str, Any]]) -> tuple[bytes, str]:
     fields = table_profile["fields"]
     strings = sorted(
         {
@@ -514,8 +530,9 @@ def build_binary(table_profile: dict[str, Any], rows: list[dict[str, Any]]) -> b
     header.extend(struct.pack("<H", len(table_id)))
     header.extend(table_id)
     header.extend(struct.pack("<IHI", len(rows), len(fields), len(payload)))
-    header.extend(hashlib.sha256(payload).digest())
-    return bytes(header + payload)
+    payload_hash = hashlib.sha256(payload).digest()
+    header.extend(payload_hash)
+    return bytes(header + payload), payload_hash.hex()
 
 
 def csharp_type(table: dict[str, Any], field: dict[str, Any]) -> str:
@@ -640,9 +657,11 @@ def generate_csharp(profile: dict[str, Any]) -> str:
             read_expression(table, field, index) for index, field in enumerate(table["fields"])
         )
         loaders.append(
-            f"""    internal static {table_name} Load{table['id']}(string path)
+            f"""    internal static {table_name} Load{table['id']}(string path) => Load{table['id']}(path, default);
+
+    internal static {table_name} Load{table['id']}(string path, ReadOnlyMemory<byte> manifestPayloadHash)
     {{
-        using ReaderContext context = Open(path, "{table['id']}", {table['schema_version']}, {len(table['fields'])});
+        using ReaderContext context = Open(path, "{table['id']}", {table['schema_version']}, {len(table['fields'])}, manifestPayloadHash);
         var rows = new {row_name}[context.RowCount];
         var bitmap = new byte[{(len(table['fields']) + 7) // 8}];
         for (int index = 0; index < rows.Length; index++)
@@ -662,7 +681,7 @@ def generate_csharp(profile: dict[str, Any]) -> str:
             raise ValueError(f"生成的 DataTable 属性名称重复：{property_name}")
         property_names.add(property_name)
         table_definitions.append(
-            f"            new DataTableDefinition(\"{table['id']}\", \"{table['id']}.gdtb\", DataTableLoader.Load{table['id']})"
+            f"            DataTableDefinition.WithPayloadHash(\"{table['id']}\", \"{table['id']}.gdtb\", DataTableLoader.Load{table['id']})"
         )
         table_properties.append(
             f"    internal static {table_name} {property_name} =>\n"
@@ -738,7 +757,8 @@ internal static class DataTableLoader
 
 {joined_loaders}
 
-    private static ReaderContext Open(string path, string tableId, ushort schemaVersion, ushort fieldCount)
+    private static ReaderContext Open(
+        string path, string tableId, ushort schemaVersion, ushort fieldCount, ReadOnlyMemory<byte> manifestPayloadHash)
     {{
         using GodotFileAccess? file = GodotFileAccess.Open(path, GodotFileAccess.ModeFlags.Read);
         if (file == null)
@@ -778,6 +798,9 @@ internal static class DataTableLoader
         if (uncompressedSize > MaxUncompressedPayloadBytes)
             throw new InvalidDataException("DataTable payload 超过读取上限。");
         byte[] expectedHash = variableHeaderReader.ReadBytes(32);
+        if (!manifestPayloadHash.IsEmpty &&
+            !CryptographicOperations.FixedTimeEquals(manifestPayloadHash.Span, expectedHash))
+            throw new InvalidDataException($"DataTable payload 摘要与 Manifest 不匹配：{{tableId}}。");
         long storedPayloadLength = checked((long)(fileLength - file.GetPosition()));
         byte[] storedPayload = ReadFileExactly(file, storedPayloadLength, path);
 
@@ -1383,6 +1406,7 @@ def compile_tables(
     check_only: bool = False,
     verify_only: bool = False,
     selected_table: str | None = None,
+    loaded_profile: dict[str, Any] | None = None,
 ) -> None:
     if check_only and verify_only:
         raise ValueError("check 与 verify-generated 模式不能同时使用。")
@@ -1396,7 +1420,7 @@ def compile_tables(
     else:
         validate_output_paths(profile_path, source_dir, output, csharp_path)
 
-    profile = load_profile(profile_path)
+    profile = load_profile(profile_path) if loaded_profile is None else loaded_profile
     diagnostics: list[Diagnostic] = []
     tables = {
         table["id"]: read_table(source_dir, table, diagnostics)
@@ -1434,7 +1458,7 @@ def compile_tables(
     binary_sizes: dict[str, int] = {}
     for table_profile, table_ir in zip(profile["tables"], ir["tables"], strict=True):
         table_id = table_profile["id"]
-        binary = build_binary(table_profile, table_ir["rows"])
+        binary, payload_hash = build_binary(table_profile, table_ir["rows"])
         binaries[table_id] = binary
         binary_sizes[table_id] = len(binary)
         manifest["tables"].append(
@@ -1447,6 +1471,7 @@ def compile_tables(
                 ),
                 "row_count": len(table_ir["rows"]),
                 "content_hash": sha256_hex(table_ir),
+                "payload_sha256": payload_hash,
                 "artifact": f"{table_id}.gdtb",
             }
         )
@@ -1526,16 +1551,15 @@ def add_schema_argument(parser: argparse.ArgumentParser) -> None:
 def add_generate_arguments(parser: argparse.ArgumentParser) -> None:
     add_schema_argument(parser)
     parser.add_argument("--table", help="仅提交指定表；仍会校验全部数据表。")
+    parser.add_argument("--preview-schema-sha256", help=argparse.SUPPRESS)
 
 
-def resolve_schema_paths(schema_path: Path) -> tuple[Path, Path, Path, Path]:
-    schema_path = schema_path.resolve()
-    profile = load_profile(schema_path)
+def resolve_schema_paths(schema_path: Path, profile: dict[str, Any]) -> tuple[Path, Path, Path]:
     source = resolve_schema_path(schema_path, "source_directory", profile["source_directory"])
     output = resolve_schema_path(schema_path, "output_directory", profile["output_directory"])
     csharp = resolve_schema_path(schema_path, "csharp_output", profile["csharp_output"])
     validate_output_paths(schema_path, source, output, csharp)
-    return schema_path, source, output, csharp
+    return source, output, csharp
 
 
 def main() -> int:
@@ -1566,18 +1590,22 @@ def main() -> int:
                 arguments.server.resolve(),
             )
         else:
-            profile, source, output, csharp = resolve_schema_paths(arguments.schema)
+            schema_path = arguments.schema.resolve()
+            profile = load_profile(schema_path, getattr(arguments, "preview_schema_sha256", None))
+            source, output, csharp = resolve_schema_paths(schema_path, profile)
             if arguments.command == "check":
-                compile_tables(profile, source, check_only=True)
+                compile_tables(schema_path, source, check_only=True, loaded_profile=profile)
             elif arguments.command == "verify-generated":
                 assert output is not None
                 assert csharp is not None
-                compile_tables(profile, source, output, csharp, verify_only=True)
+                compile_tables(schema_path, source, output, csharp, verify_only=True, loaded_profile=profile)
             else:
                 assert output is not None
                 assert csharp is not None
                 resolved_output = output
-                compile_tables(profile, source, output, csharp, selected_table=arguments.table)
+                compile_tables(
+                    schema_path, source, output, csharp, selected_table=arguments.table, loaded_profile=profile
+                )
     except CompileFailure as failure:
         for diagnostic in failure.diagnostics:
             print(diagnostic.format())

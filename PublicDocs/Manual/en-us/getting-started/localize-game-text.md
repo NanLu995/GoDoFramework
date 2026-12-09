@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/getting-started/localize-game-text.md
-translation_source_hash: sha256:2054eb208fe31fa6fb848d1db937a022de2f649acea0208a0e2db47e7b31c186
+translation_source_hash: sha256:ed50af54129b767c5abc448f11f9590711a0721b729d928195ab38eb6e1ff1ad
 ---
 
 # Switch Languages and Translate Game Text
@@ -57,8 +57,8 @@ msgstr "Complete Run"
 
 msgid "PROGRESS.COMPLETED.ONE"
 msgid_plural "PROGRESS.COMPLETED.MANY"
-msgstr[0] "Completed {count} run"
-msgstr[1] "Completed {count} runs"
+msgstr[0] "Completed {0} run"
+msgstr[1] "Completed {0} runs"
 ```
 
 Use the same keys in `game.zh_CN.po`:
@@ -99,7 +99,7 @@ msgstr "完成本局"
 
 msgid "PROGRESS.COMPLETED.ONE"
 msgid_plural "PROGRESS.COMPLETED.MANY"
-msgstr[0] "已完成 {count} 局"
+msgstr[0] "已完成 {0} 局"
 ```
 
 A real project can add settings labels, confirmations, and error messages. Keep one PO file per locale so translation tools and collaboration platforms can maintain them.
@@ -247,11 +247,11 @@ private void RefreshProgress()
         "PROGRESS.COMPLETED.MANY",
         _completedRuns);
 
-    _progressLabel.Text = template.Replace(
-        "{count}",
-        _completedRuns.ToString());
+    _progressLabel.Text = _localization.Format(template, _completedRuns);
 }
 ```
+
+Godot selects the singular or plural template from the count, then the player's current locale is used to fill `{0}`. Use placeholders such as `{0:F2}` for a decimal or `{0:MMMM}` for a month name. Translations can reorder multiple parameters.
 
 Pass data after `MainMenuProcedure.EnterAsync()` opens the interface:
 

@@ -153,6 +153,8 @@ if (candidate != null && rebinding.FindConflicts(jumpPrimary, candidate).Count =
 - `InputBindingCandidate` 隐藏具体后端对象，只能交回创建它的后端。
 - `FindConflicts` 只返回事实；`Apply` 和 `RestoreDefault` 不自动覆盖其他槽位。
 
+`TryGetRebinding` 返回的对象若实现 `IInputRebindingSwap`，可对一个明确冲突调用 `PrepareSwap`。预览包含两个槽位的当前绑定，可用于玩家确认。确认后调用 `TryApplySwap`，后端会重新检查原预览和双向冲突，成功时应用两个绑定并发布一次变化事件。预览条件不满足或已过期时保持当前绑定。保存仍由业务显式调用。
+
 支持可靠存储的后端额外声明 `RebindingPersistence`：
 
 ```csharp

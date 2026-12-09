@@ -17,7 +17,7 @@ public sealed partial class SettingsServiceRegression : Node
     private int _passed;
 
     /// <inheritdoc />
-    public override void _Ready()
+    public override async void _Ready()
     {
         try
         {
@@ -35,7 +35,14 @@ public sealed partial class SettingsServiceRegression : Node
             Run("重复注册与关闭边界", VerifyRegistrationAndShutdownBoundaries);
             Run("模块迁移与系统旧存档兼容", VerifyModuleMigrationAndSystemCompatibility);
 
-            GD.Print($"[SettingsServiceRegression] PASS ({_passed}/13)");
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Run("显示试用隔离持久化与确认", VerifyDisplayPreviewCommit);
+            Run("显示试用取消、页面隐藏、节点退树与关闭", VerifyDisplayPreviewCancellation);
+            Run("显示试用输入与部分失败回退", VerifyDisplayPreviewFailure);
+            await VerifyDisplayPreviewWhilePaused();
+            _passed++;
+
+            GD.Print($"[SettingsServiceRegression] PASS ({_passed}/17)");
             GetTree().Quit(0);
         }
         catch (Exception exception)
@@ -51,6 +58,155 @@ public sealed partial class SettingsServiceRegression : Node
         _passed++;
         GD.Print($"[SettingsServiceRegression] PASS: {name}");
     }
+
+    private void VerifyDisplayPreviewCommit()
+    {
+        var platform = new PreviewPlatformAdapter();
+        var saves = new ModuleMemorySaveService();
+        var slot = SaveSlot.Create("settings-preview-commit");
+        SettingsService settings = CreatePreviewSettings(platform, saves, slot);
+        ISettingsService contract = settings;
+        var resolution = new Vector2I(900, 540);
+        SettingsSnapshot before = settings.Current;
+
+        DisplaySettingsPreview preview = contract.BeginDisplayPreview(this, SettingsWindowMode.Borderless, resolution)!;
+        Assert(preview.RemainingSeconds > 0, "活动试用的倒计时没有启动");
+        AssertEqual(resolution, platform.State.Size, "试用未改变运行态尺寸");
+        Assert(platform.State.Borderless, "试用未改变运行态窗口模式");
+        AssertEqual(before, settings.Current, "试用提前写入当前快照");
+        AssertThrows<InvalidOperationException>(
+            () => settings.BeginDisplayPreview(this, SettingsWindowMode.Windowed, resolution), "第二次试用未拒绝");
+        AssertThrows<InvalidOperationException>(() => settings.SetResolution(resolution), "即刻设置覆盖活动试用");
+        AssertThrows<InvalidOperationException>(
+            () => settings.SetWindowMode(SettingsWindowMode.Fullscreen), "即刻模式覆盖活动试用");
+        AssertThrows<InvalidOperationException>(() => settings.ResetToDefaults(), "重置覆盖活动试用");
+        AssertThrows<InvalidOperationException>(() => settings.LoadAndApply(), "加载覆盖活动试用");
+        settings.SetMasterVolume(0.5f);
+        settings.Save();
+        AssertEqual(before with { MasterVolume = 0.5f }, saves.Load(slot, new SettingsCodec()).Value,
+            "试用期间保存泄漏了未确认的显示值");
+
+        Assert(preview.Confirm(), "活动试用无法确认");
+        AssertEqual(before with
+        {
+            WindowMode = SettingsWindowMode.Borderless,
+            Resolution = resolution,
+            MasterVolume = 0.5f,
+        }, settings.Current, "确认没有只提交显示字段");
+        Assert(!preview.Cancel() && preview.RemainingSeconds == 0, "确认后仍能取消或倒计时");
+        AssertEqual(1, saves.GetSaveCount(slot.Value), "确认隐式写盘");
+        settings.Save();
+        AssertEqual(settings.Current, saves.Load(slot, new SettingsCodec()).Value, "显式保存没有提交确认值");
+    }
+
+    private void VerifyDisplayPreviewCancellation()
+    {
+        var platform = new PreviewPlatformAdapter();
+        SettingsService settings = CreatePreviewSettings(platform);
+        var owner = new Control();
+        AddChild(owner);
+        DisplayWindowState original = platform.State;
+        var resolution = new Vector2I(900, 540);
+        DisplaySettingsPreview first = settings.BeginDisplayPreview(owner, SettingsWindowMode.Windowed, resolution)!;
+        Assert(first.Cancel() && !first.Cancel(), "取消试用未正确清理");
+        AssertEqual(original, platform.State, "取消没有还原实际窗口状态");
+
+        DisplaySettingsPreview second = settings.BeginDisplayPreview(owner, SettingsWindowMode.Borderless, resolution)!;
+        Assert(!first.Confirm(), "旧句柄可以确认新试用");
+        owner.Hide();
+        AssertEqual(original, platform.State, "保留页面隐藏未恢复窗口状态");
+        Assert(!second.Confirm(), "已隐藏页面的试用仍可确认");
+        AssertThrows<ArgumentException>(
+            () => settings.BeginDisplayPreview(owner, SettingsWindowMode.Borderless, resolution), "隐藏页面仍可启动试用");
+        owner.Show();
+        DisplaySettingsPreview leaving = settings.BeginDisplayPreview(owner, SettingsWindowMode.Borderless, resolution)!;
+        RemoveChild(owner);
+        owner.Free();
+        AssertEqual(original, platform.State, "Owner 退树没有还原窗口状态");
+        Assert(!leaving.Confirm(), "Owner 退树后仍可确认");
+
+        DisplaySettingsPreview last = settings.BeginDisplayPreview(this, SettingsWindowMode.Windowed, resolution)!;
+        settings.Shutdown();
+        AssertEqual(original, platform.State, "服务关闭未恢复窗口状态");
+        Assert(!last.Confirm(), "服务关闭后仍可确认");
+    }
+
+    private void VerifyDisplayPreviewFailure()
+    {
+        var platform = new PreviewPlatformAdapter();
+        SettingsService settings = CreatePreviewSettings(platform);
+        var resolution = new Vector2I(900, 540);
+        DisplayWindowState original = platform.State;
+        SettingsSnapshot before = settings.Current;
+        AssertThrows<ArgumentOutOfRangeException>(
+            () => settings.BeginDisplayPreview(this, SettingsWindowMode.Windowed, Vector2I.Zero), "无效尺寸未拒绝");
+        AssertThrows<ArgumentOutOfRangeException>(
+            () => settings.BeginDisplayPreview(this, (SettingsWindowMode)(-1), resolution), "无效模式未拒绝");
+        AssertThrows<ArgumentOutOfRangeException>(
+            () => settings.BeginDisplayPreview(this, SettingsWindowMode.Windowed, resolution, double.NaN),
+            "无效超时时间未拒绝");
+        var detached = new Node();
+        try
+        {
+            AssertThrows<ArgumentException>(
+                () => settings.BeginDisplayPreview(detached, SettingsWindowMode.Windowed, resolution), "未入树节点未拒绝");
+        }
+        finally
+        {
+            detached.Free();
+        }
+
+        if (DisplayServer.GetName() == "headless")
+        {
+            Assert(Services.Get<ISettingsService>().BeginDisplayPreview(this, SettingsWindowMode.Windowed, resolution) is null,
+                "无头平台应返回不支持");
+        }
+        AssertEqual(original, platform.State, "验证失败修改了实际窗口");
+
+        platform.FailApply = true;
+        AssertThrows<InvalidOperationException>(
+            () => settings.BeginDisplayPreview(this, SettingsWindowMode.Windowed, resolution), "部分应用失败未透传");
+        AssertEqual(original, platform.State, "部分应用失败未恢复原窗口");
+        platform.FailRestore = true;
+        AggregateException combined = AssertThrows<AggregateException>(
+            () => settings.BeginDisplayPreview(this, SettingsWindowMode.Windowed, resolution), "恢复失败丢失了原始异常");
+        AssertEqual(2, combined.InnerExceptions.Count, "合并异常没有保留两处失败");
+        AssertEqual(before, settings.Current, "失败修改了快照");
+        platform.FailApply = false;
+        platform.FailRestore = false;
+        Assert(settings.BeginDisplayPreview(this, SettingsWindowMode.Windowed, resolution)!.Cancel(),
+            "失败后无法重新试用");
+    }
+
+    private async Task VerifyDisplayPreviewWhilePaused()
+    {
+        var platform = new PreviewPlatformAdapter();
+        SettingsService settings = CreatePreviewSettings(platform);
+        DisplayWindowState original = platform.State;
+        SceneTree tree = GetTree();
+        tree.Paused = true;
+        try
+        {
+            var resolution = new Vector2I(900, 540);
+            DisplaySettingsPreview preview = settings.BeginDisplayPreview(this, SettingsWindowMode.Borderless, resolution, 0.02)!;
+            ulong deadline = Time.GetTicksMsec() + 1_000;
+            while (platform.State != original && Time.GetTicksMsec() < deadline)
+                await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            AssertEqual(original, platform.State, "暂停时超时未自动恢复实际状态");
+            Assert(!preview.Confirm() && !preview.Cancel(), "超时后仍可确认或取消试用");
+            GD.Print("[SettingsServiceRegression] PASS: 显示试用在暂停时自动回退");
+        }
+        finally
+        {
+            tree.Paused = false;
+            settings.Shutdown();
+        }
+    }
+
+    private static SettingsService CreatePreviewSettings(PreviewPlatformAdapter platform, ISaveService? saves = null,
+        SaveSlot? slot = null) =>
+        new(new RecordingAudioService(), saves ?? new TestSaveService(), new LocalizationService(), platform,
+            slot ?? SaveSlot.Create("settings-preview"), scheduler: (SchedulerService)Services.Get<ISchedulerService>());
 
     private static void VerifyDefaultsAndUnsupportedCapabilities()
     {
@@ -482,6 +638,36 @@ public sealed partial class SettingsServiceRegression : Node
             Capabilities.HasFlag(SettingsCapability.VSync)
                 ? SettingsApplyResult.Applied
                 : SettingsApplyResult.Unsupported;
+    }
+
+    private sealed class PreviewPlatformAdapter : ISettingsPlatformAdapter
+    {
+        public DisplayWindowState State { get; private set; } =
+            new(DisplayServer.WindowMode.Windowed, false, new Vector2I(50, 80), new Vector2I(1200, 680), 0);
+        public SettingsPlatform Platform => SettingsPlatform.WindowsDesktop;
+        public SettingsCapability Capabilities => SettingsCapability.WindowMode | SettingsCapability.Resolution;
+        public bool FailApply { get; set; }
+        public bool FailRestore { get; set; }
+
+        public SettingsApplyResult SetWindowMode(SettingsWindowMode mode) => SettingsApplyResult.Applied;
+        public SettingsApplyResult SetResolution(int width, int height) => SettingsApplyResult.Applied;
+        public SettingsApplyResult SetVSync(bool enabled) => SettingsApplyResult.Unsupported;
+        public DisplayWindowState CaptureDisplay() => State;
+
+        public void ApplyDisplayPreview(SettingsWindowMode mode, Vector2I resolution)
+        {
+            State = State with { Borderless = mode == SettingsWindowMode.Borderless };
+            if (FailApply)
+                throw new InvalidOperationException("预期的窗口尺寸应用失败");
+            State = State with { Size = resolution };
+        }
+
+        public void RestoreDisplay(DisplayWindowState state)
+        {
+            if (FailRestore)
+                throw new InvalidOperationException("预期的窗口恢复失败");
+            State = state;
+        }
     }
 
     private sealed class TestSaveService : ISaveService

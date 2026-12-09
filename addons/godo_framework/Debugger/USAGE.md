@@ -33,6 +33,7 @@ Release 构建不会由 GoDoRuntime 创建 Debugger 节点；Debugger 不是业�
 - `运行链路`：Debugger 自身提供的顶层联合诊断页，显示 Procedure、Scene 与 UI 的关键状态，便于从一次流程切换直接看到目标场景、进度、界面栈和最近失败；它不是 Runtime Service，也不提供业务 API。
 - `框架 / Services`：以结构化检查器显示注册接口数、实现类型数及每个“服务接口 → 当前实现”关系。搜索同时匹配接口和实现的短名称、完整类型名；选中列表项后在底部显示完整注册关系。
 - `框架 / Events`：以结构化检查器显示事件类型数、总监听器、事件名称及各事件监听数量。搜索同时匹配短名称和完整类型名；选中列表项后显示完整类型名，并列出最多 64 个当前监听来源的回调方法、注册方式、Owner、优先级和已注册时长。回调与 Owner 的完整信息通过 Tooltip 查看。
+- Events 中点击“开始采集”，复现问题后查看事件表新增的“发布 / 无回调 / 成功 / 失败”列。无监听的发布也能显示。点击“停止采集”、切换页面或折叠面板后保留当前结果，再次开始时清空旧结果。每次最多记录 64 种类型，超过上限的发布次数在状态行显示。
 - `控制台`：普通日志与 ErrorHub 摘要按时间顺序混排为一条连续日志流，不显示额外分区标题。页面提供 All、Debug、Info、Warning、Error 等级标签；默认 All，点击单个等级可快速独显，继续点击其他等级可组合筛选。Warning 整行使用黄色，Error/Fatal 整行使用红色，动态文本会先转义而不会被当作 BBCode。搜索会扫描完整内存历史，混排结果按每页 100 条显示，可用“上一页 / 下一页”翻页，或用独立的“最新日志”按钮直接返回最后一页并滚到底部。位于最新页且未暂停时，新日志会自动跟随到底部；手动向上滚动会停止跟随并启用“最新日志”，手动滚到底部或点击该按钮后恢复跟随。暂停后停止自动刷新和滚动。“复制”仅复制当前筛选、搜索与分页下正在显示的纯文本。分页状态旁显示可点击的当前日志文件名和状态；文件按钮与翻页按钮使用统一高度。悬停可查看完整路径、已刷新大小、累计丢弃数及失败原因，点击后由系统文件管理器定位该文件。
 
 Input 搜索扫描完整 Action 快照，但列表最多显示前 32 个匹配项，并明确显示总数，避免异常后端布局制造过长排版。LogHub 保留最多 1000 条聚合历史，连续相同日志显示为带首次/最后时间的 `×次数` 条目；ErrorHub 摘要总容量为 16 条，控制台将两类记录按时间合并后每页最多显示 100 条匹配项。
@@ -86,6 +87,7 @@ Input、Scheduler、Audio 未注册时分别显示明确的“未注册”降级
 - Services、EventChannel、InputService、SchedulerService、SceneService、DataTableService、UiService、ProcedureService 与 ResourceHub 只暴露 `internal + DEBUG` 的快照入口；Audio 页面直接读取 `IAudioService` 的播放状态与突发准入统计，不维护第二套快照。
 - 内置页面与可选集成通过同一内部面板接口按路径注册。页面组件缓存控件、刷新内容并清理自己的信号订阅。Overlay 管理窗口布局、导航和单页失败提示。
 - EventChannel 的来源元数据仅在 Debug 注册监听时生成，保存有界回调/Owner 文本、Node 实例 ID、路径、优先级和单调时间戳，不捕获调用栈，也不额外持有目标对象；`Off`、`Once` 派发、Node 退出树和 `EventScope.Dispose()` 后立即移除。Events 页只为选中类型生成最多 64 条来源快照，不保留触发或解绑历史。
+- 事件计数只在 Events 手动启动后采集，面板退出时停止。计数按现有 0.25 秒周期刷新，已有类型的计数变化只更新表格文本。每次发布可产生多个回调结果，计数表不保存事件内容或异常对象。 [EventChannel 计数语义](../Core/EventChannel/USAGE.md#debugger-事件诊断)
 - NodePool 在 Debug 构建以弱引用登记仍存活实例，并为活动节点保存有界身份文本与单调时间戳；`运行时 / Pool` 页面按需显示汇总和最多 64 条活动租借。Pool 本身已经持有活动节点，诊断不增加额外生命周期；`Release()` 后明细立即移除，`Dispose()` 后立即注销，Release 不包含该机制。
 - `EcsWorldHost` 在 Debug 构建以弱引用登记仍在场景树中的宿主；退出或 `Shutdown()` 时注销。该注册表和 ECS 页面都位于可选 Friflo 集成内，核心以 `GoDoIncludeFrifloEcs=false` 编译时不引用 Friflo 类型。
 
@@ -119,5 +121,7 @@ Input、Scheduler、Audio 未注册时分别显示明确的“未注册”降级
 ```text
 Verification/Automated/DebuggerOverlayRegression.tscn
 ```
+
+Events 采集验收覆盖默认关闭、无监听事件显示、就地更新表行，以及主动停止、切页和折叠后的计数冻结。Release 程序集核对确认没有采集类型和入口。
 
 Windows Debug 回归覆盖默认折叠、点击展开、焦点策略、树状页面切换、Overview、System 环境分组、Performance 摘要/趋势/指标分组、Scene / Resources / DataTable / UI 结构化仪表盘、DataTable 加载中/发布/空集/卸载/失败及未注册降级、UI 四层顺序及未注册降级、Input 的 Router/Context/Action 扩展列与空布局、Input/Scheduler/Audio 未注册降级、Input/Scheduler/DataTable/UI 不支持 Debug 快照、Scheduler 旧数据清理、页面读取异常隔离与恢复、Scheduler 与 Audio 仪表盘、Services / Events 统计、搜索、选中详情、Events 监听来源及解绑刷新、控制台空筛选结果、错误上下文与根因显示/搜索、文件日志状态与链接、文件/翻页按钮对齐、普通日志与 ErrorHub 摘要时间混排、Warning/Error 分级着色、等级多选、1000 条历史搜索、分页、搜索/暂停/复制、布局重置和再次折叠；`FrifloEcsRegression.tscn` 在可选集成开启时验证 ECS 注册、快照、Perf 读取与页面渲染，`ResourceHubRegression.tscn` 同时验证资源诊断的合并、统计，以及写入 33 条记录后固定保留最新 32 条的淘汰顺序。同一场景使用 Release 程序集运行时，验证 GoDoRuntime 不创建 Debugger 节点。非空 Input 快照由 Input 三个专项回归覆盖完整 Action、Lease、Router 与门禁。系统页在非 Windows 平台的返回值、性能曲线的真实波动、窗口拖动与缩放的视觉手感、播放中的 Audio 状态、文件管理器定位、非空 Input 仪表盘、移动端触摸、窄视口和真实设备显示仍需在目标平台手动验证。

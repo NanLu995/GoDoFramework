@@ -24,6 +24,7 @@ public sealed partial class EventChannelRegression : Node
         try
         {
             Run("无数据事件派发", VerifyEmptyEventEmit);
+            await RunAsync("后台线程在触碰派发和订阅前被拒绝", VerifyWorkerAccessRejectedAsync);
             Run("优先级与同优先级顺序", VerifyPriorityOrder);
             Run("重复监听去重", VerifyDuplicateRegistration);
             Run("Once 与同类型重入", VerifyOnceWithReentrancy);
@@ -38,7 +39,10 @@ public sealed partial class EventChannelRegression : Node
 #if DEBUG
             await RunAsync("Debug 监听来源与解绑", VerifyDebugListenerSourcesAsync);
             Run("Debug 监听来源上限", VerifyDebugListenerLimit);
+            Run("Debug 事件采集计数与停止", VerifyDebugCapture);
+            Run("Debug 事件采集上限", VerifyDebugCaptureLimit);
 #endif
+            await RunAsync("Runtime 停止后 Node 退树仍解绑", VerifyBindAfterRuntimeStopAsync);
 
             GD.Print($"[EventChannelRegression] PASS ({_passed}/{_passed})");
             GetTree().Quit(0);
@@ -103,6 +107,95 @@ public sealed partial class EventChannelRegression : Node
         finally
         {
             EventChannel.Off<TestEvent>(Handler);
+        }
+    }
+
+    private async Task VerifyWorkerAccessRejectedAsync()
+    {
+        int originalCalls = 0;
+        int rejectedCalls = 0;
+        void Original(WorkerAccessEvent _) => originalCalls++;
+        void Rejected(WorkerAccessEvent _) => rejectedCalls++;
+
+        using var scope = new EventScope();
+        scope.On<WorkerAccessEvent>(Original);
+        try
+        {
+            await Task.Run(() =>
+            {
+                AssertThreadRejected(() => EventChannel.On<WorkerAccessEvent>(Rejected), "On");
+                AssertThreadRejected(() => EventChannel.Once<WorkerAccessEvent>(Rejected), "Once");
+                AssertThreadRejected(() => EventChannel.Off<WorkerAccessEvent>(Original), "Off");
+                AssertThreadRejected(() => EventChannel.Emit(new WorkerAccessEvent()), "Emit(T)");
+                AssertThreadRejected(() => EventChannel.Emit<WorkerAccessEvent>(), "Emit()");
+                AssertThreadRejected(() => EventChannel.Bind<WorkerAccessEvent>(this, Rejected), "Bind");
+                AssertThreadRejected(() => scope.On<WorkerAccessEvent>(Rejected), "EventScope.On");
+                AssertThreadRejected(() => scope.Once<WorkerAccessEvent>(Rejected), "EventScope.Once");
+                AssertThreadRejected(() => scope.Off<WorkerAccessEvent>(Original), "EventScope.Off");
+                AssertThreadRejected(scope.Dispose, "EventScope.Dispose");
+#if DEBUG
+                AssertThreadRejected(() => EventChannel.GetListenerCount<WorkerAccessEvent>(), "GetListenerCount");
+                AssertThreadRejected(EventChannel.DumpRegistry, "DumpRegistry");
+#endif
+            });
+
+            EventChannel.Emit<WorkerAccessEvent>();
+            AssertEqual(1, originalCalls, "原监听被后台线程执行或移除");
+            AssertEqual(0, rejectedCalls, "后台注册污染了监听表");
+            scope.Dispose();
+            EventChannel.Emit<WorkerAccessEvent>();
+            AssertEqual(1, originalCalls, "后台 Dispose 失败后，作用域无法在主线程清理");
+        }
+        finally
+        {
+            EventChannel.Off<WorkerAccessEvent>(Rejected);
+        }
+    }
+
+    private static void AssertThreadRejected(Action action, string operation)
+    {
+        try
+        {
+            action();
+        }
+        catch (InvalidOperationException error) when (error.Message.Contains("Godot 主线程", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        throw new InvalidOperationException($"{operation} 未拒绝后台线程");
+    }
+
+    private async Task VerifyBindAfterRuntimeStopAsync()
+    {
+        var owner = new Node();
+        AddChild(owner);
+        int calls = 0;
+        void Handler(WorkerAccessEvent _) => calls++;
+        EventChannel.Bind<WorkerAccessEvent>(owner, Handler);
+        EventChannel.Emit<WorkerAccessEvent>();
+        AssertEqual(1, calls, "退树测试监听未注册");
+
+        var original = GetNode<GoDoRuntime>("/root/GoDoRuntime");
+        await original.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var exited = ToSignal(owner, Node.SignalName.TreeExited);
+        owner.QueueFree();
+        await exited;
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+
+        PackedScene scene = GD.Load<PackedScene>("res://addons/godo_framework/Bootstrap/GoDoRuntime.tscn");
+        var replacement = scene.Instantiate<GoDoRuntime>();
+        GetTree().Root.AddChild(replacement);
+        await replacement.WaitUntilReadyAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            EventChannel.Emit<WorkerAccessEvent>();
+            AssertEqual(1, calls, "Runtime 停止后退出的 Node 仍然接收事件");
+        }
+        finally
+        {
+            EventChannel.Off<WorkerAccessEvent>(Handler);
+            await replacement.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
 
@@ -466,6 +559,94 @@ public sealed partial class EventChannelRegression : Node
     private static Action<DebugLimitEvent> CreateDebugLimitHandler(int marker) =>
         _ => GC.KeepAlive(marker);
 
+    private static void VerifyDebugCapture()
+    {
+        EventChannel.Emit<UnobservedEvent>();
+        var capture = EventChannel.StartDebugCapture();
+        void Nested(OnceEvent _) => EventChannel.Emit<OnceEvent>();
+        void Throw(OnceEvent _) => throw new InvalidOperationException("expected capture failure");
+        void Continue(OnceEvent _) { }
+        try
+        {
+            AssertEqual(0, capture.Counts.Count, "开始前的发布进入了采集");
+            EventChannel.Emit<UnobservedEvent>();
+            EventChannel.Once<OnceEvent>(Nested);
+            EventChannel.Emit<OnceEvent>();
+            Assert(capture.Counts[typeof(OnceEvent)] == new EventChannel.EventDebugCounts(2, 1, 1, 0),
+                "Once 同类型重入没有区分实际回调与无回调发布");
+            EventChannel.On<OnceEvent>(Throw, priority: 1);
+            EventChannel.On<OnceEvent>(Continue);
+            EventChannel.Emit<OnceEvent>();
+            Assert(capture.Counts[typeof(OnceEvent)] == new EventChannel.EventDebugCounts(3, 1, 2, 1),
+                "异常后继续派发的成功和失败计数错误");
+            EventChannel.StopDebugCapture(capture);
+            EventChannel.Emit<UnobservedEvent>();
+            Assert(!capture.IsActive &&
+                capture.Counts[typeof(UnobservedEvent)] == new EventChannel.EventDebugCounts(1, 1, 0, 0),
+                "停止后无监听事件的计数继续增长");
+
+            var next = EventChannel.StartDebugCapture();
+            void StopDuringCallback(OnceEvent _) => EventChannel.StopDebugCapture(next);
+            EventChannel.On<OnceEvent>(StopDuringCallback, priority: 2);
+            try
+            {
+                EventChannel.Emit<OnceEvent>();
+                Assert(!next.IsActive && next.Counts.Count == 0, "采集停止后写入了仍在派发的结果");
+            }
+            finally
+            {
+                EventChannel.Off<OnceEvent>(StopDuringCallback);
+                EventChannel.StopDebugCapture(next);
+            }
+        }
+        finally
+        {
+            EventChannel.StopDebugCapture(capture);
+            EventChannel.Off<OnceEvent>(Nested);
+            EventChannel.Off<OnceEvent>(Throw);
+            EventChannel.Off<OnceEvent>(Continue);
+        }
+    }
+
+    private static void VerifyDebugCaptureLimit()
+    {
+        var capture = EventChannel.StartDebugCapture();
+        try
+        {
+            EmitCaptureGroup<byte>();
+            EmitCaptureGroup<short>();
+            EmitCaptureGroup<int>();
+            EmitCaptureGroup<long>();
+            EmitCaptureGroup<float>();
+            EmitCaptureGroup<double>();
+            EmitCaptureGroup<decimal>();
+            EmitCaptureGroup<bool>();
+            EventChannel.Emit<UnobservedEvent>();
+            EventChannel.Emit<UnobservedEvent>();
+            EventChannel.Emit<CaptureEvent<byte, byte>>();
+            AssertEqual(EventChannel.EventDebugCapture.MaxTypes, capture.Counts.Count, "事件采集没有遵守容量上限");
+            Assert(capture.OmittedPublications == 2 &&
+                capture.Counts[typeof(CaptureEvent<byte, byte>)].Publications == 2,
+                "达上限后遗漏计数错误，或已收录类型无法继续采集");
+        }
+        finally
+        {
+            EventChannel.StopDebugCapture(capture);
+        }
+    }
+
+    private static void EmitCaptureGroup<T>()
+    {
+        EventChannel.Emit<CaptureEvent<T, byte>>();
+        EventChannel.Emit<CaptureEvent<T, short>>();
+        EventChannel.Emit<CaptureEvent<T, int>>();
+        EventChannel.Emit<CaptureEvent<T, long>>();
+        EventChannel.Emit<CaptureEvent<T, float>>();
+        EventChannel.Emit<CaptureEvent<T, double>>();
+        EventChannel.Emit<CaptureEvent<T, decimal>>();
+        EventChannel.Emit<CaptureEvent<T, bool>>();
+    }
+
     private static EventChannel.EventDebugListenerEntry FindDebugListener(
         EventChannel.EventDebugListenerEntry[] listeners,
         EventChannel.EventDebugRegistrationKind kind)
@@ -522,11 +703,14 @@ public sealed partial class EventChannelRegression : Node
     private readonly struct DuplicateEvent : IEventMessage;
     private readonly struct MutationEvent : IEventMessage;
     private readonly struct ExceptionEvent : IEventMessage;
+    private readonly struct WorkerAccessEvent : IEventMessage;
     private readonly struct ScopeEvent : IEventMessage;
     private readonly struct BoundEvent : IEventMessage;
 #if DEBUG
     private readonly struct DebugSourceEvent : IEventMessage;
     private readonly struct DebugLimitEvent : IEventMessage;
+    private readonly struct UnobservedEvent : IEventMessage;
+    private readonly struct CaptureEvent<TFirst, TSecond> : IEventMessage;
 #endif
 
     private readonly struct NestedMutationEvent : IEventMessage

@@ -1,13 +1,13 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/diagnostics/index.md
-translation_source_hash: sha256:b9597d38bde130687874b4ecd262d41f623a0af1ac771cd8f7997ed2b8c7415a
+translation_source_hash: sha256:64f24e7244ece572c0cf3a70ade21bc4ccf0d54831c2428133593cfffabb21ae
 ---
 
 # Log Activity, Report Errors, and Inspect Runtime State
 
 GoDo separates logging calls from error infrastructure. Game code normally uses LogHub for both normal-flow diagnostics and problem reports. Warning, Error, and Fatal calls enter ErrorHub's structured reports, Reporters, and background queue. Use ErrorHub directly when listening for reports or extending Reporters. Debug builds also display a read-only Debugger for inspecting framework state while the game runs.
 
-This separation is not merely about printing more text. Development logs disappear from Release builds, while real errors remain visible in shipped builds.
+Release builds remove development logs, retain error reports, and let the game enable normal-flow records for selected modules.
 
 ## Choose the right channel first
 
@@ -46,6 +46,18 @@ The two calls above produce:
 Use stable module names such as `Game.Boot`, `Game.Save`, and `Game.Inventory`. `LogHub.For` returns a readonly value type without a managed allocation, so a type can bind its module once and reuse it. One-off logs can still call `LogHub.Info(message, module)`. The message says what happened; `context` carries a slot, resource ID, flow name, or similar locator. Do not repeat the level and module inside the message.
 
 Use Debug for detailed investigation and reserve Info for low-frequency normal milestones such as startup completion, procedure changes, and scene commits. Both can only be called from Godot's main thread and use `Conditional("DEBUG")`: Release removes each call site and does not evaluate argument expressions. Never rely on a logging argument to perform a side effect.
+
+### Trace save loading in a shipped build
+
+After the Runtime is ready, enable the module from Godot's main thread. Record milestones when loading starts and succeeds, and use `Error` for failures.
+
+```csharp
+LogHub.SetReleaseInfoEnabled("Game.Save", true);
+LogChannel saveLog = LogHub.For("Game.Save");
+saveLog.ReleaseInfo("Loading save", context: "operation=continue");
+```
+
+Find the module and operation context in `user://logs/godo_framework.log`. Module names are case-sensitive. Logging is disabled by default and the Runtime clears the settings when it stops. In both Debug and Release these records go to the local file through the same bounded queue as error reports. Use this for infrequent milestones. To avoid preparing an expensive message, check `LogHub.IsReleaseInfoEnabled("Game.Save")` first.
 
 ## 2. Report a recoverable problem
 
@@ -179,7 +191,9 @@ The System page reports the current platform, Debug build, rendering method, and
 
 The Performance page shows FPS, Process/Physics time, and 30-second trends for Godot engine memory and the .NET managed heap. The left side of each graph shows reference ticks that follow the recent sample range, while the colored values on the right show the latest value for each line. Details are grouped into memory, objects, rendering, 2D/3D physics, and Pipeline metrics. Sampling runs every 0.25 seconds only while this page is selected and stops when you leave it. FPS and some monitors update about once per second, while Pipeline values are cumulative for the current run. Use this page to spot a direction quickly, then use the Godot Profiler to locate specific functions.
 
-The Events page summarizes event types and listener counts. Search matches both short and fully qualified type names. Selecting a row shows its full type name and up to 64 current listener sources, including the handler method, `On` / `Once` / `Bind` / `EventScope` registration mode, owner, priority, and registration age. Tooltips expose the complete handler or owner Node path. A source disappears immediately after `Off`, a successful `Once` dispatch, Node tree exit, or `EventScope.Dispose()`. The page retains neither emission/unsubscription history nor call stacks.
+The Events page summarizes event types and listener counts. Search matches both short and fully qualified type names. Selecting a row shows its full type name and up to 64 current listener sources, including the handler method, `On` / `Once` / `Bind` / `EventScope` registration mode, owner, priority, and registration age. Tooltips expose the complete handler or owner Node path. A source disappears immediately after `Off`, a `Once` dispatch, Node tree exit, or `EventScope.Dispose()`.
+
+To investigate a notification, click **开始采集** (Start capture) and reproduce the issue. For each event type, the table shows publications, publications with no callbacks, successful callbacks, and failed callbacks. One publication can invoke several callbacks. If publications consistently have no callbacks, check when you registered the listeners. Each capture tracks up to 64 types and shows the number of omitted publications. Stopping, navigating away, or collapsing the panel preserves the result. Starting another capture clears it. Captures retain aggregate counts only.
 
 The Input page uses status cards for the current backend, active device, sample sequence, and Action count, together with Context and route revisions. The Context table distinguishes base, legacy LIFO, and lease ownership, tokens, and effective state. The Router table lists scopes and binding counts by priority. Action rows include value, Idle/Ongoing/Performed status, transitions accumulated in the sample window, elapsed time, progress, and retrigger gates. Search filters the complete snapshot and renders at most the first 32 matches. The page is read-only and does not retain raw key history.
 
@@ -205,7 +219,7 @@ Console pages retain only limited recent data. LogHub uses a 1,000-entry ring an
 
 ## Inspect rolling logs across sessions
 
-GoDoRuntime writes to `user://logs/godo_framework.log` when possible and archives the previous run's primary file under its UTC archive time at each process start. If another running instance already holds that file, the new instance automatically uses `godo_framework.<process-id>.log`, and the Debugger file button points to the actual file. A file rolls after reaching 2 MiB and retains up to four archives named like `godo_framework.20260910T143012.1234567Z.log`; process-specific archives keep the same process ID. Debug builds record Debug, Info, Warning, Error, and Fatal entries. Release builds record only the Warning, Error, and Fatal entries that remain in the compiled application. Exception entries retain a cause summary and the full exception chain for offline diagnosis. These files can contain technical details such as local paths, so review them for privacy before upload.
+GoDoRuntime writes to `user://logs/godo_framework.log` when possible and archives the previous run's primary file under its UTC archive time at each process start. If another running instance already holds that file, the new instance automatically uses `godo_framework.<process-id>.log`, and the Debugger file button points to the actual file. A file rolls after reaching 2 MiB and retains up to four archives named like `godo_framework.20260910T143012.1234567Z.log`; process-specific archives keep the same process ID. Debug builds also record development Debug and Info entries. Both builds retain Warning, Error, Fatal, and ReleaseInfo entries from enabled modules. Exception entries retain a cause summary and the full exception chain for offline diagnosis. These files can contain technical details such as local paths, so review them for privacy before upload.
 
 Disk writes run through a bounded background queue and do not block error dispatch. The worker flushes about 0.25 seconds after becoming idle; under continuous traffic it flushes after about one second or 64 entries, whichever comes first. A full queue drops entries and emits a summary warning. If the directory cannot be created or the disk cannot be written, file logging is disabled for the current run and the console reports the failure once. Other tools may open the active log file for reading while the game runs. The current baseline is validated on Windows; mobile sandbox paths and shutdown flushing still require device testing.
 
@@ -213,13 +227,15 @@ Disk writes run through a bounded background queue and do not block error dispat
 
 LogHub Debug and Info are main-thread only. LogHub Warn, Error, and Fatal follow the same threading rules as direct ErrorHub calls: background-thread reports enter a bounded queue of at most 1,024 entries. GoDoRuntime dispatches at most 256 per frame, and listeners and Reporters still run on the main thread.
 
+On exit, ErrorHub stops accepting new reports, dispatches the entries already queued, and then disposes its Reporters. Report any game diagnostics you need to retain before stopping the Runtime. Until the next startup, late Fatal reports still go to standard error and other reports are discarded. Wait for the next Runtime to start before adding a Reporter.
+
 That queue becomes active only after GoDoRuntime enters the scene tree and records the main thread. Before initialization, ErrorHub dispatches synchronously on the calling thread and provides no background-thread safety. Startup work should wait until the Runtime is ready before reporting, or retain the failure and handle it after returning to the main thread.
 
 When the queue fills, reports are dropped and summarized as a Warning on the main thread. A background Fatal also writes synchronously to the fallback console. Fix or rate-limit a repeated source instead of treating ErrorHub as an unbounded queue.
 
 ## Common failures
 
-- Info is missing in Release: expected behavior; use LogHub Warn, Error, or Fatal—or ErrorHub directly—for shipped failures.
+- For milestones in shipped builds, enable the module's `ReleaseInfo` and check the local rolling file. Use Warn, Error, Fatal, or ErrorHub for failures.
 - A player message exposes technical details: replace the raw exception with localized game copy.
 - The same exception appears repeatedly: check for report-and-rethrow at several call layers.
 - Callbacks continue after a scene switch: a short-lived object forgot to unsubscribe from `OnError`.

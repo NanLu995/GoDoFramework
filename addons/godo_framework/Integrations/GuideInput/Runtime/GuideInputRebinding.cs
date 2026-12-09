@@ -10,7 +10,7 @@ using GuideInputValue = GuideCs.GuideInput;
 namespace GoDo.GuideInput;
 
 /// <summary>使用 GUIDE Remapper 与 InputDetector 实现 GoDo 运行时重绑定边界。</summary>
-internal sealed class GuideInputRebinding : IInputRebinding, IInputPromptQuery
+internal sealed class GuideInputRebinding : IInputRebinding, IInputRebindingSwap, IInputPromptQuery
 {
     internal const string DetectorNodeName = "GoDoGuideInputDetector";
 
@@ -25,6 +25,8 @@ internal sealed class GuideInputRebinding : IInputRebinding, IInputPromptQuery
     private TaskCompletionSource<InputBindingCandidate?>? _captureCompletion;
     private bool _detectorConfigured;
     private bool _initialized;
+    private bool _applyingBindings;
+    private ulong _bindingRevision;
 
     /// <inheritdoc />
     public bool IsCapturing
@@ -60,6 +62,7 @@ internal sealed class GuideInputRebinding : IInputRebinding, IInputPromptQuery
             _remapper.Initialize(_guideContexts, new GuideRemappingConfig());
             BuildBindings();
             AttachDetector();
+            _bindingRevision++;
             _initialized = true;
         }
         catch
@@ -257,6 +260,72 @@ internal sealed class GuideInputRebinding : IInputRebinding, IInputPromptQuery
         ApplyChange(() => _remapper.RestoreDefaultFor(entry.Item));
     }
 
+    /// <inheritdoc />
+    public InputBindingSwap? PrepareSwap(InputBindingId target, InputBindingCandidate candidate)
+    {
+        BindingEntry first = Resolve(target);
+        GuideInputValue candidateInput = ResolveCandidate(candidate).Input;
+        if (_applyingBindings || _captureCompletion is not null ||
+            _remapper.GetBoundInputOrNull(first.Item) is not { } firstInput ||
+            firstInput.IsSameAs(candidateInput))
+            return null;
+
+        List<ConfigItem> collisions = _remapper.GetInputCollisions(first.Item, candidateInput);
+        if (collisions.Count != 1 || !TryFindEntry(collisions[0], out BindingEntry second) ||
+            _remapper.GetBoundInputOrNull(second.Item) is not { } secondInput ||
+            !secondInput.IsSameAs(candidateInput) || !CanSwap(first, firstInput, second, secondInput))
+            return null;
+
+        return new GuideBindingSwap(this, _bindingRevision, CreateInfo(first), CreateInfo(second), firstInput, secondInput);
+    }
+
+    /// <inheritdoc />
+    public bool TryApplySwap(InputBindingSwap swap)
+    {
+        VerifyReady();
+        ArgumentNullException.ThrowIfNull(swap);
+        if (swap is not GuideBindingSwap plan || !ReferenceEquals(plan.Owner, this))
+            throw new InputOperationException("交换预览不属于当前 GUIDE 后端。");
+        if (plan.Revision != _bindingRevision || _applyingBindings || _captureCompletion is not null)
+            return false;
+
+        BindingEntry first = Resolve(plan.Target.BindingId);
+        BindingEntry second = Resolve(plan.Conflicting.BindingId);
+        if (_remapper.GetBoundInputOrNull(first.Item) is not { } firstInput ||
+            _remapper.GetBoundInputOrNull(second.Item) is not { } secondInput ||
+            !firstInput.IsSameAs(plan.TargetInput) || !secondInput.IsSameAs(plan.ConflictingInput) ||
+            !CanSwap(first, firstInput, second, secondInput))
+            return false;
+
+        ApplyChange(() =>
+        {
+            _remapper.SetBoundInput(first.Item, secondInput);
+            _remapper.SetBoundInput(second.Item, firstInput);
+            if (_remapper.GetBoundInputOrNull(first.Item)?.IsSameAs(secondInput) != true ||
+                _remapper.GetBoundInputOrNull(second.Item)?.IsSameAs(firstInput) != true)
+                throw new InputOperationException("GUIDE 没有完整应用两个交换槽位。");
+        });
+        return true;
+    }
+
+    private bool CanSwap(BindingEntry first, GuideInputValue firstInput, BindingEntry second, GuideInputValue secondInput)
+    {
+        GuideAction.EGuideActionValueType valueType = first.Item.ValueType;
+        if (valueType == GuideAction.EGuideActionValueType.UNKNOWN || valueType != second.Item.ValueType ||
+            firstInput.DeviceType is GuideInputValue.EDeviceType.UNKNOWN or GuideInputValue.EDeviceType.NONE ||
+            firstInput.DeviceType != secondInput.DeviceType || firstInput.IsSameAs(secondInput))
+            return false;
+
+        return HasOnlyCollision(first.Item, secondInput, second.Item) &&
+            HasOnlyCollision(second.Item, firstInput, first.Item);
+    }
+
+    private bool HasOnlyCollision(ConfigItem target, GuideInputValue input, ConfigItem expected)
+    {
+        List<ConfigItem> collisions = _remapper.GetInputCollisions(target, input);
+        return collisions.Count == 1 && collisions[0].IsSameAs(expected);
+    }
+
     internal GuideRemappingConfig GetConfiguration()
     {
         VerifyReady();
@@ -267,31 +336,7 @@ internal sealed class GuideInputRebinding : IInputRebinding, IInputPromptQuery
     {
         VerifyReady();
         ArgumentNullException.ThrowIfNull(configuration);
-        GuideRemappingConfig previousConfig = _remapper.GetMappingConfig();
-        List<GuideMappingContext> activeContexts = Guide.GetEnabledMappingContexts();
-        try
-        {
-            _remapper.Initialize(_guideContexts, configuration);
-            ApplyGuideConfig(configuration, activeContexts);
-        }
-        catch (Exception applyException)
-        {
-            try
-            {
-                _remapper.Initialize(_guideContexts, previousConfig);
-                ApplyGuideConfig(previousConfig, activeContexts);
-            }
-            catch (Exception rollbackException)
-            {
-                throw new InputOperationException(
-                    "GUIDE 输入配置加载与回滚均失败，当前映射状态不可确认。",
-                    new AggregateException(applyException, rollbackException));
-            }
-
-            throw new InputOperationException("GUIDE 输入配置加载失败，已恢复原绑定。", applyException);
-        }
-
-        EventChannel.Emit<InputBindingsChangedEvent>();
+        ApplyConfigurationChange(() => _remapper.Initialize(_guideContexts, configuration), "GUIDE 输入配置加载");
     }
 
     private void BuildBindings()
@@ -385,11 +430,28 @@ internal sealed class GuideInputRebinding : IInputRebinding, IInputPromptQuery
 
     private void ApplyChange(Action change)
     {
+        ApplyConfigurationChange(() =>
+        {
+            GuideRemappingConfig workingConfig = _remapper.GetMappingConfig();
+            // GUIDE 的配置副本仍共享嵌套字典。只复制容器，保留 Context 和 Action 的资源身份。
+            workingConfig.SetRemappedInputs(workingConfig.GetRemappedInputs().Duplicate(deep: true));
+            _remapper.Initialize(_guideContexts, workingConfig);
+            change();
+        }, "GUIDE 输入绑定应用");
+    }
+
+    private void ApplyConfigurationChange(Action stage, string operation)
+    {
+        if (_applyingBindings)
+            throw new InputOperationException("GUIDE 输入绑定正在应用，不能重复修改。");
+
         GuideRemappingConfig previousConfig = _remapper.GetMappingConfig();
         List<GuideMappingContext> activeContexts = Guide.GetEnabledMappingContexts();
+        _applyingBindings = true;
+        _bindingRevision++;
         try
         {
-            change();
+            stage();
             ApplyGuideConfig(_remapper.GetMappingConfig(), activeContexts);
         }
         catch (Exception applyException)
@@ -402,11 +464,15 @@ internal sealed class GuideInputRebinding : IInputRebinding, IInputPromptQuery
             catch (Exception rollbackException)
             {
                 throw new InputOperationException(
-                    "GUIDE 输入绑定应用与回滚均失败，当前映射状态不可确认。",
+                    $"{operation}与回滚均失败，当前映射状态不可确认。",
                     new AggregateException(applyException, rollbackException));
             }
 
-            throw new InputOperationException("GUIDE 输入绑定应用失败，已恢复原绑定。", applyException);
+            throw new InputOperationException($"{operation}失败，已恢复原绑定。", applyException);
+        }
+        finally
+        {
+            _applyingBindings = false;
         }
 
         EventChannel.Emit<InputBindingsChangedEvent>();
@@ -493,10 +559,14 @@ internal sealed class GuideInputRebinding : IInputRebinding, IInputPromptQuery
 
     private void OnInputDetected(object? sender, GuideInputValue input)
     {
-        InputBindingCandidate? candidate = input == null
-            ? null
-            : new GuideInputCandidate(this, input, ConvertDevice(input.DeviceType), FormatInput(input));
-        CompleteCapture(candidate);
+        // GUIDE 的取消信号可能被包装成没有底层对象的 GuideInput。
+        if (input is null || !GodotObject.IsInstanceValid(input.BaseGuideObject))
+        {
+            CompleteCapture(null);
+            return;
+        }
+
+        CompleteCapture(new GuideInputCandidate(this, input, ConvertDevice(input.DeviceType), FormatInput(input)));
     }
 
     private void CompleteCapture(InputBindingCandidate? candidate)
@@ -585,6 +655,20 @@ internal sealed class GuideInputRebinding : IInputRebinding, IInputPromptQuery
         InputContextId ContextId,
         InputActionId ActionId,
         int MappingIndex);
+
+    private sealed class GuideBindingSwap(
+        GuideInputRebinding owner,
+        ulong revision,
+        InputBindingInfo target,
+        InputBindingInfo conflicting,
+        GuideInputValue targetInput,
+        GuideInputValue conflictingInput) : InputBindingSwap(target, conflicting)
+    {
+        internal GuideInputRebinding Owner { get; } = owner;
+        internal ulong Revision { get; } = revision;
+        internal GuideInputValue TargetInput { get; } = targetInput;
+        internal GuideInputValue ConflictingInput { get; } = conflictingInput;
+    }
 
     private sealed class GuideInputCandidate : InputBindingCandidate
     {

@@ -266,7 +266,10 @@ public sealed partial class DebuggerOverlay : CanvasLayer
 
         _expanded = !_expanded;
         if (!_expanded)
+        {
             _console?.ReleaseFocus();
+            _frameworkPanels?.StopEventCapture();
+        }
         ApplyExpandedState();
         if (_expanded)
             RefreshDebugger(force: true);

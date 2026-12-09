@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Godot;
 using GodotArray = Godot.Collections.Array;
@@ -10,7 +11,7 @@ namespace GoDo;
 /// <summary>一个由 ResourceHub 在 Godot 主线程轮询并发布结果的异步资源加载操作。</summary>
 /// <typeparam name="T">完成时返回的 Godot <see cref="Resource"/> 类型。</typeparam>
 /// <remarks>
-/// 调用方通过 <see cref="Completion"/> 等待结果，不应自行轮询 Godot 的线程化加载 API。
+/// 调用方可通过 <see cref="Completion"/> 或 <see cref="WaitAsync"/> 等待结果。
 /// ResourceHub 关闭时，未完成操作以 <see cref="OperationCanceledException"/> 结束；底层 Godot 请求可能仍会完成。
 /// </remarks>
 public sealed class ResourceLoadOperation<T> where T : Resource
@@ -34,6 +35,20 @@ public sealed class ResourceLoadOperation<T> where T : Resource
     /// 在主线程完成或失败的任务。任务发布前，本操作已从 ResourceHub 活动表移除。
     /// </summary>
     public Task<T> Completion => _completionSource.Task;
+
+    /// <summary>在 Godot 主线程发起等待，取消仅结束本次等待。</summary>
+    /// <param name="cancellationToken">调用方令牌。已取消的令牌会取消等待，包括资源已完成时。</param>
+    /// <returns>资源加载结果。取消等待后，共享操作、其他等待者及进度监听仍继续执行。</returns>
+    /// <exception cref="InvalidOperationException">Runtime 尚未记录主线程，或调用发生在其他线程。</exception>
+    /// <exception cref="OperationCanceledException">调用方取消等待，或 ResourceHub 关闭。</exception>
+    /// <exception cref="ResourceLoadException">共享资源加载失败。</exception>
+    public Task<T> WaitAsync(CancellationToken cancellationToken = default)
+    {
+        MainThreadGuard.VerifyAccess();
+        return cancellationToken.IsCancellationRequested
+            ? Task.FromCanceled<T>(cancellationToken)
+            : Completion.WaitAsync(cancellationToken);
+    }
 
     /// <summary>进度发生变化时在主线程触发。</summary>
     public event Action<float>? ProgressChanged;

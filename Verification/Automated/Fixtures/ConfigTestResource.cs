@@ -2,6 +2,8 @@ using System;
 using Godot;
 using GoDo;
 
+#nullable enable
+
 /// <summary>ConfigHub 运行时验证使用的最小强类型配置资源。</summary>
 [GlobalClass]
 public sealed partial class ConfigTestResource : Resource, IConfigResource
@@ -11,6 +13,9 @@ public sealed partial class ConfigTestResource : Resource, IConfigResource
 
     [Export]
     public int Value { get; set; }
+
+    [Export]
+    public ConfigTestResource? Dependency { get; set; }
 
     public void Validate()
     {

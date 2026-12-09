@@ -18,12 +18,20 @@ public sealed partial class SaveService : ISaveService
     private const string SaveExtension = ".gdsave";
     private const string BackupExtension = ".bak";
     private const string TemporaryExtension = ".tmp";
+    private const string MigrationBackupExtension = ".migration.bak";
+    private const string MigrationTemporaryExtension = ".migration.tmp";
     private const ushort ContainerVersion = 1;
     private const int HashLength = 32;
     private const int MaxPayloadBytes = 64 * 1024 * 1024;
     private const int HeaderLength = 8 + sizeof(ushort) + sizeof(int) + sizeof(long) + sizeof(int) + HashLength;
 
     private static readonly byte[] Magic = Encoding.ASCII.GetBytes("GODOSAVE");
+    private static readonly EnumerationOptions SlotFileEnumeration = new()
+    {
+        AttributesToSkip = 0,
+        IgnoreInaccessible = false,
+        MatchCasing = MatchCasing.CaseInsensitive,
+    };
 
     internal MigrationService Migration { get; } = new();
 
@@ -37,7 +45,7 @@ public sealed partial class SaveService : ISaveService
     /// <exception cref="ArgumentNullException"><paramref name="codec"/> 为 <see langword="null"/>。</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="dataVersion"/> 不大于 0。</exception>
     /// <exception cref="InvalidOperationException">当前不在 Godot 主线程，或 GoDoRuntime 尚未初始化。</exception>
-    /// <exception cref="SaveException">编码、Payload 上限、目录、写入、校验、备份或提交失败。</exception>
+    /// <exception cref="SaveException">槽位大小写冲突，或编码、Payload 上限、目录、写入、校验、备份或提交失败。</exception>
     public void Save<T>(SaveSlot slot, T value, int dataVersion, ISaveCodec<T> codec) =>
         Save(slot, value, dataVersion, codec, DirAccess.RenameAbsolute);
 
@@ -55,15 +63,17 @@ public sealed partial class SaveService : ISaveService
         if (dataVersion <= 0)
             throw new ArgumentOutOfRangeException(nameof(dataVersion), "业务存档版本必须大于 0。");
 
+        string? attemptedTemporary = null;
         try
         {
             byte[] payload = EncodePayload(value, codec);
 
             DateTimeOffset savedAtUtc = DateTimeOffset.UtcNow;
             byte[] container = BuildContainer(payload, dataVersion, savedAtUtc);
+            SavePaths paths = GetPaths(slot, SaveOperation.Save);
             EnsureSaveDirectory();
 
-            SavePaths paths = GetPaths(slot);
+            attemptedTemporary = paths.Temporary;
             WriteFile(paths.Temporary, container);
 
             // 写入完成后立刻按读取路径校验临时文件，不能把半写文件替换为正式档。
@@ -76,7 +86,8 @@ public sealed partial class SaveService : ISaveService
         }
         catch (Exception exception)
         {
-            BestEffortRemove(GetPaths(slot).Temporary);
+            if (attemptedTemporary is not null)
+                BestEffortRemove(attemptedTemporary);
             throw new SaveException(
                 slot,
                 SaveOperation.Save,
@@ -93,14 +104,14 @@ public sealed partial class SaveService : ISaveService
     /// <exception cref="ArgumentException"><paramref name="slot"/> 未初始化。</exception>
     /// <exception cref="ArgumentNullException"><paramref name="codec"/> 为 <see langword="null"/>。</exception>
     /// <exception cref="InvalidOperationException">当前不在 Godot 主线程，或 GoDoRuntime 尚未初始化。</exception>
-    /// <exception cref="SaveException">存在文件但正式档和备份都无法读取、校验或解码。</exception>
+    /// <exception cref="SaveException">槽位大小写冲突，或存在文件但正式档和备份都无法读取、校验或解码。</exception>
     public SaveLoadResult<T> Load<T>(SaveSlot slot, ISaveCodec<T> codec)
     {
         VerifyAccess();
         ValidateSlot(slot);
         ArgumentNullException.ThrowIfNull(codec);
 
-        SavePaths paths = GetPaths(slot);
+        SavePaths paths = GetPaths(slot, SaveOperation.Load);
         bool hasPrimary = GodotFileAccess.FileExists(paths.Primary);
         bool hasBackup = GodotFileAccess.FileExists(paths.Backup);
         if (!hasPrimary && !hasBackup)
@@ -162,11 +173,12 @@ public sealed partial class SaveService : ISaveService
     /// <returns>正式文件或备份至少存在一个时为 <see langword="true"/>；仅有临时文件时仍为 <see langword="false"/>。</returns>
     /// <exception cref="ArgumentException"><paramref name="slot"/> 未初始化。</exception>
     /// <exception cref="InvalidOperationException">当前不在 Godot 主线程，或 GoDoRuntime 尚未初始化。</exception>
+    /// <exception cref="SaveException">槽位大小写冲突，或无法检查存档目录。</exception>
     public bool Exists(SaveSlot slot)
     {
         VerifyAccess();
         ValidateSlot(slot);
-        SavePaths paths = GetPaths(slot);
+        SavePaths paths = GetPaths(slot, SaveOperation.Exists);
         return GodotFileAccess.FileExists(paths.Primary) ||
                GodotFileAccess.FileExists(paths.Backup);
     }
@@ -176,12 +188,12 @@ public sealed partial class SaveService : ISaveService
     /// <returns>至少删除一个槽位文件时为 <see langword="true"/>；所有槽位文件均不存在时为 <see langword="false"/>。</returns>
     /// <exception cref="ArgumentException"><paramref name="slot"/> 未初始化。</exception>
     /// <exception cref="InvalidOperationException">当前不在 Godot 主线程，或 GoDoRuntime 尚未初始化。</exception>
-    /// <exception cref="SaveException">一个或多个现有文件删除失败；其他文件可能已经成功删除。</exception>
+    /// <exception cref="SaveException">槽位大小写冲突，或一个或多个现有文件删除失败。删除过程中失败时，其他文件可能已经成功删除。</exception>
     public bool Delete(SaveSlot slot)
     {
         VerifyAccess();
         ValidateSlot(slot);
-        SavePaths paths = GetPaths(slot);
+        SavePaths paths = GetPaths(slot, SaveOperation.Delete);
         string[] files = { paths.Primary, paths.Backup, paths.Temporary, paths.MigrationBackup, paths.MigrationTemporary };
         bool removedAny = false;
         List<Exception>? failures = null;
@@ -445,8 +457,9 @@ public sealed partial class SaveService : ISaveService
         MainThreadGuard.VerifyAccess();
     }
 
-    private static SavePaths GetPaths(SaveSlot slot)
+    private static SavePaths GetPaths(SaveSlot slot, SaveOperation operation)
     {
+        VerifySlotFileCase(slot, operation);
         string primary = $"{SaveDirectory}/{slot.Value}{SaveExtension}";
         return new SavePaths(
             primary,
@@ -454,10 +467,54 @@ public sealed partial class SaveService : ISaveService
             primary + TemporaryExtension);
     }
 
+    private static void VerifySlotFileCase(SaveSlot slot, SaveOperation operation)
+    {
+        string directory = ProjectSettings.GlobalizePath(SaveDirectory);
+        ReadOnlySpan<char> slotName = slot.Value.AsSpan();
+        try
+        {
+            foreach (string existingPath in Directory.EnumerateFiles(
+                         directory, $"{slot.Value}{SaveExtension}*", SlotFileEnumeration))
+            {
+                ReadOnlySpan<char> name = Path.GetFileName(existingPath.AsSpan());
+                if (name.Length <= slotName.Length)
+                    continue;
+                ReadOnlySpan<char> actualSlot = name[..slotName.Length];
+                ReadOnlySpan<char> suffix = name[slotName.Length..];
+                if (actualSlot.SequenceEqual(slotName) || !IsManagedFileSuffix(suffix))
+                    continue;
+
+                string requestedPath = Path.Combine(directory, string.Concat(slotName, suffix));
+                using DirAccess access = DirAccess.Open(directory) ??
+                    throw new IOException($"无法打开存档目录: {DirAccess.GetOpenError()}");
+                if (access.IsEquivalent(existingPath, requestedPath))
+                {
+                    throw new SaveException(
+                        slot, operation, $"存档槽位大小写冲突: {slot.Value}。现有槽位拼写为 {actualSlot.ToString()}。");
+                }
+            }
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // 尚无存档目录时没有可冲突的槽位。
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new SaveException(slot, operation, $"无法检查存档槽位文件名: {slot.Value}", exception);
+        }
+    }
+
+    private static bool IsManagedFileSuffix(ReadOnlySpan<char> suffix) =>
+        suffix.Equals(SaveExtension, StringComparison.OrdinalIgnoreCase) ||
+        suffix.Equals(SaveExtension + BackupExtension, StringComparison.OrdinalIgnoreCase) ||
+        suffix.Equals(SaveExtension + TemporaryExtension, StringComparison.OrdinalIgnoreCase) ||
+        suffix.Equals(SaveExtension + MigrationBackupExtension, StringComparison.OrdinalIgnoreCase) ||
+        suffix.Equals(SaveExtension + MigrationTemporaryExtension, StringComparison.OrdinalIgnoreCase);
+
     private readonly record struct SavePaths(string Primary, string Backup, string Temporary)
     {
-        public string MigrationBackup => Primary + ".migration.bak";
-        public string MigrationTemporary => Primary + ".migration.tmp";
+        public string MigrationBackup => Primary + MigrationBackupExtension;
+        public string MigrationTemporary => Primary + MigrationTemporaryExtension;
     }
 
     private readonly record struct ContainerData(

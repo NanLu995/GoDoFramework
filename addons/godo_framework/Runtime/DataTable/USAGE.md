@@ -45,9 +45,10 @@ await BaseDataTables.LoadFromAsync("res://MountedData/Base/Runtime");
 ## 失败语义
 
 - Manifest 的 `data_set_id`、`format_version` 或 `protocol_version` 与生成代码不一致时，抛出 `DataTableLoadException`。
-- Manifest JSON 使用 `System.Text.Json` 源生成元数据反序列化，不依赖运行时反射；字段名仍固定为 `data_set_id`、`format_version`、`protocol_version`、`tables`、`id` 和 `artifact`。
+- Manifest JSON 使用 `System.Text.Json` 源生成元数据反序列化。新产物的每张表含 `payload_sha256`，格式为 64 位小写十六进制。含摘要的数据集须为所有表提供该字段，字段全缺失按旧格式读取。
 - Manifest 包含未知表、重复表、危险产物路径或与生成代码不同的文件名时拒绝加载。
 - `.gdtb` 的 magic、版本、表 ID、字段数、大小、UTF-8、索引或摘要无效时，由生成读取器失败并包装为 `DataTableLoadException`。
+- 新读取器用 Manifest 摘要核对文件头，再用既有的 payload 校验验证实际内容。混入不同编译批次的表会使整个数据集加载失败。旧读取器遇到含摘要的 Manifest 时会提示重新生成读取器。
 - 取消抛出 `OperationCanceledException`，不会包装为加载异常。
 - 全部表成功前不写入公开缓存；失败或取消后无法取得半加载表。
 - 同一数据集从同一目录重复加载会复用现有实例；从不同目录加载同一 ID 必须先卸载。
@@ -79,6 +80,7 @@ Debug 构建中的框架内置 `DataTableService` 向只读 Debugger 提供 inte
 - `GetTable` 和生成门面属性执行数据集/表字典查询；热点逻辑可以缓存返回的 Table 引用。
 - `TryGet(id)` 使用生成的主键索引，正常查询不扫描整表。
 - 当前读取器顺序读取文件头和一份存储 payload，再构造字符串池、行数组和主键索引；压缩表仍会产生完整解压 payload，但不会重复复制压缩 payload。
+- Manifest 读取时解析逐表摘要，读取器增加一次固定 32 字节的比较，复用原有 payload 哈希，无额外文件读取。
 - 单文件读取上限为 2 GiB，未压缩 payload 上限为 512 MiB。超大表分块和字节级进度尚未实现。
 
 ## Client / Server 与更新边界
@@ -90,6 +92,7 @@ Debug 构建中的框架内置 `DataTableService` 向只读 Debugger 提供 inte
 ## 验证
 
 - `Verification/Automated/DataTableServiceRegression.tscn`：真实 Base Manifest 与三张 `.gdtb` 的逐表进度、活动加载年龄与结束清理、强类型查询、重复加载、取消、失败不发布和卸载；另覆盖缺失字段、非法 JSON、版本不匹配与超过 16 MiB 的 Manifest。
+- `Verification/Experimental/DataTable/verify_export_release.py`：在隔离项目生成新 Manifest 与读取器，验证旧包可读、混批后整组不发布、同目录恢复文件后重试、摘要无效和摘要缺失。
 - `Verification/Experimental/DataTable/DataTablePrototypeBenchmark.tscn`：绝对路径、`res://`、PCK、Zstd、损坏文件拒绝和查询性能。
 - `Verification/Experimental/DataTable/verify_prototype.py`：生成确定性、校验、单表生成、过期检查和 Manifest 契约。
 

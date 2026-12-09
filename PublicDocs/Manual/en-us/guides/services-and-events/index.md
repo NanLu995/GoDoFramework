@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/services-and-events/index.md
-translation_source_hash: sha256:7bd50a0010d1a6dfd412b4a8b7e277138fde946222982ea44ca975fc480f2e61
+translation_source_hash: sha256:8ae193f7381d6b9897f0e3cceb46af778e732fa33d0ac116f0596515f3138f86
 ---
 
 # Get Long-Lived Services and Publish Game Events
@@ -83,6 +83,8 @@ GD.Print(ReferenceEquals(session, current)); // True
 ```
 
 Registering the same interface twice throws `InvalidOperationException`, while registering a concrete type throws `ArgumentException`. The registry never replaces an existing instance implicitly. A test that temporarily substitutes a service should unregister the original instance first and restore it afterward so later tests are not contaminated.
+
+Use game-defined interfaces for your own long-lived services. If a built-in interface already has a registration during startup, GoDoRuntime reports the conflict before it publishes any built-in services. Check the interface named in the startup error, remove the duplicate registration, and run the project again.
 
 Unregistration requires the exact instance that was registered:
 
@@ -213,6 +215,20 @@ If correctness depends on listener A mutating state before listener B reads it, 
 
 Do not convert every method call into a global event merely to appear decoupled. More events make origins and execution order harder to trace.
 
+## 8. Give a late-opening view the current value
+
+If a HUD can close and reopen during a level, let the level own the progress value and pass an `IReadOnlyObservableValue<int>` to the HUD. In `_Ready()`, save the subscription returned by `progress.Subscribe(RenderProgress)` and dispose it in `_ExitTree()`. When progress is already 1, the HUD receives 1 as soon as it opens. Later changes to the owner's `Value` refresh the display. Game input changes progress, and the rendering callback reads and displays it.
+
+See <xref:GoDo.ObservableValue%601> and <xref:GoDo.IReadOnlyObservableValue%601>.
+
+## 9. Update a view when background work finishes
+
+On the Godot main thread, obtain the Runtime and wait for it to be ready. After the .NET background work finishes, call `await runtime.InvokeOnMainThreadAsync(ApplyResult, cancellationToken)`. Put the synchronous Godot control updates or framework notifications in `ApplyResult`. The task finishes when the action finishes and propagates any callback exception.
+
+For example, a page can request server data when it opens. Cancel the page's token when it closes to skip any queued updates. If an update has started, its task waits for it to finish. When the Runtime stops, it cancels updates still in the queue.
+
+See <xref:GoDo.GoDoRuntime.InvokeOnMainThreadAsync*>.
+
 ## Common failures
 
 - `Get<T>()` reports a missing service: GoDoRuntime is not enabled, the call ran before initialization, or the interface is not registered.
@@ -221,7 +237,7 @@ Do not convert every method call into a global event merely to appear decoupled.
 - `Bind` did nothing: the Node was not inside the scene tree when called.
 - A `Once` subscription remains forever: its event never occurred and no EventScope or `Off` cleaned it up.
 - Event ordering becomes fragile: the flow depends on side effects across listeners and should use direct calls or Procedure coordination.
-- A background task emits directly: EventChannel is main-thread only; return to the main-thread boundary first.
+- When a background task finishes, return to Godot's main thread before emitting, subscribing, or unsubscribing. Both Debug and Release throw `InvalidOperationException` before invoking callbacks or changing subscriptions. Unsubscribe manually or dispose your `EventScope` before stopping the Runtime.
 
 For exact members, see <xref:GoDo.Services>, <xref:GoDo.IEventMessage>, <xref:GoDo.EventChannel>, and <xref:GoDo.EventScope>.
 

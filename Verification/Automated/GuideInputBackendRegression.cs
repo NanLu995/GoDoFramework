@@ -72,11 +72,12 @@ public sealed partial class GuideInputBackendRegression : Node
             VerifyDeviceTracking();
             VerifyPromptQuery();
             await VerifyRebinding();
+            await VerifyBindingSwap();
             await VerifyPersistence();
             MeasureBackendAllocations();
             VerifyShutdown();
 
-            GD.Print("[GuideInputBackendRegression] PASS (11/11)");
+            GD.Print("[GuideInputBackendRegression] PASS (12/12)");
             GetTree().Quit(0);
         }
         catch (Exception exception)
@@ -322,6 +323,100 @@ public sealed partial class GuideInputBackendRegression : Node
         rebinding.CancelCapture();
         Assert(await cancelled == null, "取消捕获没有返回 null");
         Assert(!rebinding.IsCapturing, "取消后 IsCapturing 仍为 true");
+    }
+
+    private async Task VerifyBindingSwap()
+    {
+        Assert(_service!.TryGetRebinding(out IInputRebinding? rebinding), "没有重绑定服务");
+        var swaps = rebinding as IInputRebindingSwap ?? throw new InvalidOperationException("后端未提供交换能力");
+        var guideRebinding = (GuideInputRebinding)rebinding!;
+        InputBindingCandidate keyJ = await CaptureKey(guideRebinding, JumpKeyboard, Key.J);
+        guideRebinding.Apply(JumpKeyboard, keyJ);
+        InputBindingCandidate space = await CaptureKey(guideRebinding, JumpKeyboard, Key.Space);
+
+        int changesBefore = _bindingChangeCount;
+        Assert(swaps.PrepareSwap(JumpKeyboard, keyJ) is null, "允许交换相同输入");
+        Assert(swaps.PrepareSwap(JumpGamepad, keyJ) is null, "允许跨设备种类交换");
+        Assert(_bindingChangeCount == changesBefore, "拒绝的预览发布了绑定变化");
+
+        guideRebinding.Apply(JumpGamepad, space);
+        changesBefore = _bindingChangeCount;
+        Assert(swaps.PrepareSwap(JumpKeyboard, space) is null, "多个候选冲突仍生成了交换预览");
+        Assert(_bindingChangeCount == changesBefore, "多重冲突拒绝发布了绑定变化");
+
+        guideRebinding.Apply(JumpGamepad, keyJ);
+        changesBefore = _bindingChangeCount;
+        Assert(swaps.PrepareSwap(JumpKeyboard, space) is null, "反向绑定还有冲突仍生成了交换预览");
+        Assert(_bindingChangeCount == changesBefore, "反向冲突拒绝发布了绑定变化");
+        guideRebinding.RestoreDefault(JumpGamepad);
+
+        InputBindingSwap stale = swaps.PrepareSwap(JumpKeyboard, space) ??
+            throw new InvalidOperationException("有效冲突没有生成交换预览");
+        Assert(stale.Target.BindingId == JumpKeyboard && stale.Target.CurrentDisplayText == "J" &&
+            stale.Conflicting.BindingId == ConfirmKeyboard && stale.Conflicting.CurrentDisplayText == "Space",
+            "交换预览未准确展示两个槽位和原按键");
+
+        InputBindingCandidate keyK = await CaptureKey(guideRebinding, ConfirmKeyboard, Key.K);
+        guideRebinding.Apply(ConfirmKeyboard, keyK);
+        changesBefore = _bindingChangeCount;
+        Assert(!swaps.TryApplySwap(stale), "绑定改变后仍接受了旧预览");
+        Assert(_bindingChangeCount == changesBefore &&
+            guideRebinding.GetBinding(JumpKeyboard).CurrentDisplayText == "J" &&
+            guideRebinding.GetBinding(ConfirmKeyboard).CurrentDisplayText == "K", "过期预览改变了原绑定");
+        guideRebinding.RestoreDefault(ConfirmKeyboard);
+
+        GuideRemappingConfig previous = guideRebinding.GetConfiguration();
+        changesBefore = _bindingChangeCount;
+        InputBindingSwap plan = swaps.PrepareSwap(JumpKeyboard, space) ??
+            throw new InvalidOperationException("恢复单一冲突后无法预览");
+        Assert(_bindingChangeCount == changesBefore, "有效预览修改了绑定");
+
+        bool bothBindingsVisible = false;
+        void ObserveSwap(InputBindingsChangedEvent _) =>
+            bothBindingsVisible = guideRebinding.GetBinding(JumpKeyboard).CurrentDisplayText == "Space" &&
+                guideRebinding.GetBinding(ConfirmKeyboard).CurrentDisplayText == "J";
+        EventChannel.On<InputBindingsChangedEvent>(ObserveSwap);
+        try
+        {
+            Assert(swaps.TryApplySwap(plan), "确认后没有应用双槽位交换");
+        }
+        finally
+        {
+            EventChannel.Off<InputBindingsChangedEvent>(ObserveSwap);
+        }
+
+        Assert(_bindingChangeCount == changesBefore + 1 && bothBindingsVisible, "交换未通过一次通知呈现两个新绑定");
+        Assert(!swaps.TryApplySwap(plan) && _bindingChangeCount == changesBefore + 1, "已应用的预览可被重放");
+        await VerifySwappedKey(Gameplay, Jump, Key.Space);
+        await VerifySwappedKey(Menu, Confirm, Key.J);
+
+        Assert(_service.TryGetRebindingPersistence(out IInputRebindingPersistence? persistence), "没有重绑定持久化服务");
+        persistence!.Save();
+        guideRebinding.ApplyConfiguration(previous);
+        Assert(guideRebinding.GetBinding(JumpKeyboard).CurrentDisplayText == "J" &&
+            guideRebinding.GetBinding(ConfirmKeyboard).CurrentDisplayText == "Space", "交换污染了修改前的配置快照");
+        Assert(persistence.LoadAndApply() == InputBindingLoadStatus.Loaded &&
+            guideRebinding.GetBinding(JumpKeyboard).CurrentDisplayText == "Space" &&
+            guideRebinding.GetBinding(ConfirmKeyboard).CurrentDisplayText == "J", "重载后没有恢复交换的两个绑定");
+        guideRebinding.ApplyConfiguration(new GuideRemappingConfig());
+    }
+
+    private async Task VerifySwappedKey(InputContextId context, InputActionId action, Key key)
+    {
+        _service!.SetBaseContext(context);
+        await AdvanceInputFrames();
+        InjectKey(key, pressed: true);
+        try
+        {
+            EvaluateAndSample();
+            Assert(_service.Frame.Pressed(action), $"交换后的 {key} 未触发 {action.Value}");
+        }
+        finally
+        {
+            InjectKey(key, pressed: false);
+            EvaluateAndSample();
+        }
+        await AdvanceInputFrames();
     }
 
     private void VerifyPromptQuery()

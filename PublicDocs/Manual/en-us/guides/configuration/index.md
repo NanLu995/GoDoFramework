@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/configuration/index.md
-translation_source_hash: sha256:b2c95cb4cbc973dfb40f49e65e00660a481ed2a33cc8e6e7e866d5955e0abe1e
+translation_source_hash: sha256:72a95c2a78b22c4f477a2e9149ae3245e3ed080538116cc8e90fe2c052da4018
 ---
 
 # Create, Validate, and Query Typed Configuration
@@ -199,12 +199,14 @@ ConfigTable construction costs O(n) time and O(n) index memory; average lookup i
 
 ## 7. Workflow after changing configuration
 
-The current version has no hot reload. After changing a `.tres` or configuration C# type:
+When you change a `.tres` or a configuration asset it references, you can add a Reload Configuration action to a running test session. Save the asset and run the following code on Godot's main thread. The `GameConfig` in this example builds the new lookup before replacing the current one.
 
-1. Let Godot complete Resource scanning and the C# build.
-2. Restart the relevant test or game session.
-3. Let startup loading execute Validate again.
-4. Check scenes, save migration, and code that refer to affected IDs.
+```csharp
+EnemyCatalog candidate = ConfigHub.LoadCandidate<EnemyCatalog>(EnemyCatalogKey);
+gameConfig = new GameConfig(candidate);
+```
+
+Handle load and validation errors in the developer action. An exception prevents assignment, so the game can keep using its current configuration while you fix the asset and try again. The reload reads a candidate and its dependencies, while ordinary `ConfigHub.Load` calls still use Godot's cache. After changing a configuration C# type, let Godot complete the C# build and restart the test session.
 
 Removing or renaming a stable ID is a game-data compatibility change. ConfigHub can detect errors within the current file, but it does not migrate old saves or references in other Resources.
 
@@ -214,7 +216,7 @@ Removing or renaming a stable ID is a game-data compatibility change. ConfigHub 
 - Validation only says “invalid”: the exception lacks entry index, ID, and field reason, so content authors cannot locate it.
 - Duplicate error logs: Validate or a lower layer reports, then startup reports again; record once at the final handling boundary.
 - Lookup sometimes fails: ID case or surrounding-whitespace rules are inconsistent.
-- Runtime does not change after an edit: hot reload is not supported; restart the loading session.
+- Runtime does not change after an edit: check that you saved the asset, loaded a candidate with `LoadCandidate`, and replaced the configuration held by the game.
 - Entries are mutated after ConfigTable creation: the index does not deep-copy objects, so game code must treat configuration as read-only.
 - Per-frame allocation appears: ConfigTable is rebuilt on a hot path instead of being cached during initialization.
 

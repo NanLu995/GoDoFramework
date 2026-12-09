@@ -52,8 +52,8 @@ msgstr "Complete Run"
 
 msgid "PROGRESS.COMPLETED.ONE"
 msgid_plural "PROGRESS.COMPLETED.MANY"
-msgstr[0] "Completed {count} run"
-msgstr[1] "Completed {count} runs"
+msgstr[0] "Completed {0} run"
+msgstr[1] "Completed {0} runs"
 ```
 
 `game.zh_CN.po` 使用相同键：
@@ -94,7 +94,7 @@ msgstr "完成本局"
 
 msgid "PROGRESS.COMPLETED.ONE"
 msgid_plural "PROGRESS.COMPLETED.MANY"
-msgstr[0] "已完成 {count} 局"
+msgstr[0] "已完成 {0} 局"
 ```
 
 真实项目可以继续补充设置页标签、确认框和错误提示。每种 Locale 使用一个 PO 文件，便于翻译工具和协作平台维护。
@@ -242,11 +242,11 @@ private void RefreshProgress()
         "PROGRESS.COMPLETED.MANY",
         _completedRuns);
 
-    _progressLabel.Text = template.Replace(
-        "{count}",
-        _completedRuns.ToString());
+    _progressLabel.Text = _localization.Format(template, _completedRuns);
 }
 ```
+
+Godot 先根据数量选出单数或复数模板，再用玩家当前语言填充 `{0}`。显示小数或日期时，可用 `{0:F2}` 或 `{0:MMMM}`。同一条翻译中的多个参数可以调整顺序。
 
 在 `MainMenuProcedure.EnterAsync()` 打开界面后传入数据：
 

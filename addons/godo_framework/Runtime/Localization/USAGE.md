@@ -4,7 +4,7 @@
 
 LocalizationService 复用当前 Godot 4.x 的 `TranslationServer`，提供项目已加载语言的查询、翻译、语言有效性校验和语言变更通知。它不解析 PO/CSV，不维护翻译缓存，也不负责持久化玩家选择。
 
-SettingsService 负责语言选择与保存；业务代码通过 Settings 切换语言，通过 Localization 查询翻译。
+SettingsService 负责语言选择与保存；业务代码通过 Settings 切换语言，通过 Localization 查询翻译和格式化动态文本。
 
 ## 项目约定
 
@@ -26,6 +26,23 @@ settings.Save();
 ```
 
 动态 UI 文本、缓存文案和非 Control 文本应通过 EventChannel 监听公开的 `LocaleChangedEvent` 后刷新。普通 Control 优先使用 Godot 自动翻译与应用 Locale 布局方向。
+
+## 按玩家语言格式化动态文本
+
+`localization.Format(template, args)` 接受翻译后的 .NET 组合模板。译者可交换 `{0}` 和 `{1}` 的顺序，数字和日期按当前选择的 Locale 格式化。
+
+```csharp
+// 英文模板 "{0:F2} in {1:MMMM}"，法文模板 "En {1:MMMM} : {0:F2}"。
+string template = localization.Translate("SHOP.MONTHLY_AVERAGE");
+string label = localization.Format(template, average, month);
+```
+
+复数文本先调用 `TranslatePlural` 获取对应模板，再将需要显示的数量作为格式化参数传入。模板应使用位置占位符。旧文本中的 `%d` 或 `{count}` 仍由原调用方处理。
+
+- 当前 .NET 不支持该 Locale 时，格式化使用 `CultureInfo.InvariantCulture`。线程的区域性与 UI 区域性保持原值。
+- 模板或参数数组为 null 时抛出 `ArgumentNullException`。模板语法、参数索引或参数格式无效时抛出 `FormatException`，由调用边界处理。
+- 在文本数据或 Locale 变化时格式化。每次调用读当前 Locale 并产生结果文本，适合 UI 刷新等显式更新。
+- Godot 的伪本地化可能改写 .NET 占位符的格式字符。验收 `{0:F2}` 或 `{0:MMMM}` 等模板时，关闭伪本地化并切到真实目标语言。
 
 ## 失败语义与生命周期
 
@@ -51,7 +68,7 @@ settings.Save();
 ## 验证结果与待办
 
 - Debug 与 Release 编译通过；新增代码无编译警告。
-- `LocalizationRegression` 8/8 覆盖默认/可用语言、PO 翻译、上下文、复数、相近 Locale 匹配、Settings 状态与内存 Codec 往返、事件去重、非法 Locale、空翻译键、伪本地化诊断和无翻译资源回退。
+- `LocalizationRegression` 共 10 项，覆盖默认/可用语言、PO 翻译、上下文、复数、相近 Locale 匹配、Settings 往返、事件去重、非法 Locale、空翻译键、伪本地化诊断和无翻译资源回退。格式化用例验证英法数字和日期、译文换序、复数模板、线程区域性、坏模板和固定区域性回退。
 - Services 与 Debugger 既有 Headless 回归通过。
 - 核心包已在无翻译资源、无 GUIDE、无 Phantom Camera 的临时干净项目中通过编译与 9/9 服务运行验证。
 - 统一 `all` 套件通过：17/17 核心工作区检查、GUIDE 1/1、Phantom Camera 1/1、Demo3D 2/2。

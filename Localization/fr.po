@@ -16,6 +16,9 @@ msgid_plural "TEST.ITEM_PLURAL"
 msgstr[0] "%d objet"
 msgstr[1] "%d objets"
 
+msgid "TEST.FORMAT_SUMMARY"
+msgstr "En {1:MMMM} : {0:F2}"
+
 msgid "DEMO3D.LOCALIZATION.PANEL_TITLE"
 msgstr "Validation de la localisation"
 

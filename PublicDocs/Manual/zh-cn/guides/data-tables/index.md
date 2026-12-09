@@ -43,6 +43,8 @@ DataTables/
 
 输入 CSV 使用 UTF-8，可带 BOM。列名必须与 Schema 字段名一致。
 
+为同一张表添加字段时，避免使用会生成同一个 C# 属性名的写法。例如 `item_code` 和 `itemCode` 都会变成 `ItemCode`。如果校验提示冲突，修改其中一个字段并同步 CSV 列名，再次生成。
+
 ## 2. 编写 CSV
 
 `ItemCategories.csv`：
@@ -159,6 +161,8 @@ GoDo Framework → 打开 GoDo Framework... → 数据表 → 数据表配置 (D
 
 窗口默认寻找 `res://DataTables/Base/.datatable.schema.json`。可以编辑 Schema、查看或加入数据文件，使用“校验全部数据”执行只读校验，或在“数据表导出”行执行“导出当前表...”和“导出全部表...”。导出操作会先展示目标并要求确认，完成后通知 Godot 扫描新文件。
 
+如果预览打开后切换或修改了 Schema，导出会停止并保留原有产物。再次打开导出预览，核对新的目标后再确认。
+
 Python 路径只保存在本机 EditorSettings，不写入项目配置。团队和 CI 共用版本控制内的 Schema。
 
 ## 6. 在游戏中读取生成表
@@ -183,6 +187,8 @@ if (BaseDataTables.Items.TryGet("health_potion", out ItemRow potion))
 生成类型当前是程序集内部类型，供同一 Godot C# 项目直接使用。业务决定何时加载 Base、DLC 等数据集以及失败后的重试或降级；框架不负责下载、PCK 挂载、热更新和版本选择。
 
 运行时读取会校验文件 magic、格式版本、schema、表 ID、字段数、大小与 SHA-256 摘要；损坏或不兼容时明确抛出异常。单文件读取上限为 2 GiB。
+
+新生成的数据集会逐表核对 Manifest 的 `payload_sha256`。如果误将另一次生成的 `.gdtb` 放进当前目录，即使表名和版本相同，加载也会拒绝发布整个数据集。恢复同一批生成的文件后可以重试。旧数据包仍可读取。升级生成器后，重新生成 Manifest 和配套 C# 读取器，再通过发布检查。
 
 ## 7. 检查生成物是否过期
 

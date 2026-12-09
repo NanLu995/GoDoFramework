@@ -33,6 +33,8 @@ public sealed partial class ResourceHubRegression : Node
             Run("无效与缺失资源失败语义", VerifyInvalidAndMissingKeys);
             Run("同步类型不匹配", VerifySynchronousTypeMismatch);
             await RunAsync("异步合并、冲突与完成", VerifyAsyncLoading);
+            await RunAsync("独立取消不影响共享等待", VerifyIndependentWaitCancellation);
+            await RunAsync("全部等待取消后失败仍可重试", VerifyRetryAfterAllWaitersCancel);
             await RunAsync("完成后可创建新操作", VerifyOperationCleanup);
             await RunAsync("异步失败发布前清理", VerifyAsyncFailureCleanup);
 #if DEBUG
@@ -175,6 +177,67 @@ public sealed partial class ResourceHubRegression : Node
         await nextOperation.Completion;
         AssertEqual(0, ResourceHub.ActiveOperationCount,
             "立即重载完成后异步操作尚未从活动表移除");
+    }
+
+    private static async Task VerifyIndependentWaitCancellation()
+    {
+        ResourceLoadOperation<ConfigTestResource> first = ResourceHub.LoadAsync<ConfigTestResource>(ValidKey);
+        ResourceLoadOperation<ConfigTestResource> second = ResourceHub.LoadAsync<ConfigTestResource>(ValidKey);
+        Assert(ReferenceEquals(first, second), "两个调用方没有共享底层请求");
+        Assert(ReferenceEquals(second.Completion, second.WaitAsync()), "无令牌等待包装了共享任务");
+
+        using var cancellation = new CancellationTokenSource();
+        Task<ConfigTestResource> cancelled = first.WaitAsync(cancellation.Token);
+        Task<ConfigTestResource> surviving = second.WaitAsync();
+        cancellation.Cancel();
+        Assert(cancelled.IsCanceled, "取消令牌后仍在等待共享加载");
+        Assert(!surviving.IsCompleted && first.Status == ResourceLoadStatus.Loading,
+            "取消单个等待者影响了共享加载");
+        await AssertWaitCancelled(cancelled, cancellation.Token);
+
+        ConfigTestResource resource = await surviving;
+        AssertEqual(42, resource.Value, "取消另一个等待者后资源内容错误");
+        AssertEqual(0, ResourceHub.ActiveOperationCount, "加载完成后未移除活动操作");
+        await AssertWaitCancelled(first.WaitAsync(cancellation.Token), cancellation.Token);
+    }
+
+    private static async Task VerifyRetryAfterAllWaitersCancel()
+    {
+        using var cancellation = new CancellationTokenSource();
+        ResourceLoadOperation<PackedScene> operation = ResourceHub.LoadAsync<PackedScene>(ValidKey);
+        Task<PackedScene> first = operation.WaitAsync(cancellation.Token);
+        Task<PackedScene> second = operation.WaitAsync(cancellation.Token);
+        cancellation.Cancel();
+
+        await AssertWaitCancelled(first, cancellation.Token);
+        await AssertWaitCancelled(second, cancellation.Token);
+        try
+        {
+            await operation.Completion;
+            throw new InvalidOperationException("共享加载没有报告类型错误");
+        }
+        catch (ResourceLoadException exception)
+        {
+            AssertEqual(ValidKey, exception.Key, "取消后共享错误未保留资源键");
+        }
+
+        AssertEqual(0, ResourceHub.ActiveOperationCount, "最后一个等待者取消后共享失败没有收尾");
+        ConfigTestResource retry = await ResourceHub.LoadAsync<ConfigTestResource>(ValidKey).WaitAsync();
+        AssertEqual(42, retry.Value, "共享加载失败后无法按正确类型重试");
+    }
+
+    private static async Task AssertWaitCancelled(Task wait, CancellationToken expected)
+    {
+        try
+        {
+            await wait;
+        }
+        catch (OperationCanceledException exception) when (exception.CancellationToken == expected)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException("等待未携带调用方令牌结束");
     }
 
     private static async Task VerifyAsyncFailureCleanup()

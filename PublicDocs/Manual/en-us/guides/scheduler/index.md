@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/scheduler/index.md
-translation_source_hash: sha256:cc61bc1bf2d210564fa632fe30cfdec3344b4435d36bbfdbd6ac768bc94c7392
+translation_source_hash: sha256:964ee5a914477ec5af1a5cbcf474bac8be89b8befa0f1ba3c8c50c1ba2fc4e45
 ---
 
 # Schedule Delays, Repeating Tasks, and Async Waits
@@ -148,6 +148,28 @@ After normal completion, the continuation resumes on the main thread. A Token ma
 
 When a wait belongs to a Node, use both an Owner and a Procedure CancellationToken if useful: Owner covers scene lifetime; Token covers deliberate flow cancellation.
 
+### Wait for an event with a timeout
+
+For example, wait for the game to publish `RoomReady` when entering a room. Start waiting before requesting entry, since the request may publish synchronously. `RoomReady` is a value type in your project that implements `IEventMessage`.
+
+```csharp
+Task<RoomReady> pending = scheduler.WaitForEventAsync<RoomReady>(
+    5.0, ScheduleOptions.RealTime, cancellationToken);
+RequestRoomEntry();
+
+try
+{
+    RoomReady ready = await pending;
+    ShowRoom(ready);
+}
+catch (TimeoutException)
+{
+    ShowConnectionTimeout();
+}
+```
+
+The wait receives the next `RoomReady` event. With `RealTime`, the timeout advances during pause. Events still arrive in EventChannel dispatch order. Token cancellation, Owner exit, and framework shutdown end the wait with `OperationCanceledException`. The subscription is removed when the wait completes. Multiple waits for the same type can receive the same broadcast.
+
 ## 6. Choose Process or Physics
 
 Default `Process` fits UI, flow, audio control, and ordinary business delays. Choose Physics only when the callback must align with a physics-update boundary:
@@ -206,7 +228,7 @@ Every public API is main-thread only; only CancellationToken triggering may orig
 - A Physics callback is not fully deterministic: Physics is a dispatch phase, not a deterministic tick system.
 - A Release build cannot read diagnostics: Scheduler snapshots exist only for Debugger in Debug builds.
 
-For exact members, see <xref:GoDo.ISchedulerService>, <xref:GoDo.ScheduleOptions>, <xref:GoDo.ScheduleClock>, <xref:GoDo.SchedulePhase>, and <xref:GoDo.ScheduleHandle>.
+For exact members, see <xref:GoDo.ISchedulerService>, <xref:GoDo.SchedulerExtensions>, <xref:GoDo.ScheduleOptions>, <xref:GoDo.ScheduleClock>, <xref:GoDo.SchedulePhase>, and <xref:GoDo.ScheduleHandle>.
 
 ## Capability map
 

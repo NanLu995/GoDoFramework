@@ -1292,6 +1292,10 @@ public sealed partial class DebuggerOverlayRegression : Node
                     EventChannel.Off<DebuggerEventSourceEvent>(OnDebuggerEventSource);
             }
 
+            VerifyEventCapture(
+                overlay, toggle, navigation, framework.GetFirstChild(), framework.GetFirstChild().GetNext(),
+                eventsDashboard, eventsTree);
+
             Assert(console.GetChildCount() == 0, "控制台仍保留旧的单选过滤子页面");
             SelectNavigationItem(navigation, console);
             search.Text = "missing-empty-console-query";
@@ -1649,6 +1653,55 @@ public sealed partial class DebuggerOverlayRegression : Node
     }
 
 #if DEBUG
+    private static void VerifyEventCapture(
+        DebuggerOverlay overlay, Button toggle, Tree navigation, TreeItem services, TreeItem events,
+        VBoxContainer dashboard, Tree tree)
+    {
+        Button capture = dashboard.GetNode<Button>("Capture/Toggle");
+        Label status = dashboard.GetNode<Label>("Capture/Status");
+        Assert(status.Text == "未采集" && tree.Columns == 2 && capture.FocusMode == Control.FocusModeEnum.None,
+            "Events 在手动开启前显示采集数据，或采集按钮会抢焦点");
+        capture.EmitSignal(BaseButton.SignalName.Pressed);
+        EventChannel.Emit<DebuggerCaptureEvent>();
+        overlay._Process(0.3d);
+        TreeItem? row = FindTreeItem(tree, 0, nameof(DebuggerCaptureEvent));
+        Assert(capture.Text == "停止采集" && status.Text.StartsWith("采集中", StringComparison.Ordinal) &&
+            row is not null && row.GetText(1) == "0" && row.GetText(2) == "1 / 1 / 0 / 0",
+            "Events 未显示从未订阅的事件和计数");
+        EventChannel.Emit<DebuggerCaptureEvent>();
+        overlay._Process(0.3d);
+        Assert(ReferenceEquals(row, FindTreeItem(tree, 0, nameof(DebuggerCaptureEvent))) &&
+            row!.GetText(2) == "2 / 2 / 0 / 0", "采集更新重建了表行或遗漏了新的计数");
+
+        SelectNavigationItem(navigation, services);
+        EventChannel.Emit<DebuggerCaptureEvent>();
+        SelectNavigationItem(navigation, events);
+        AssertStopped("2 / 2 / 0 / 0");
+
+        capture.EmitSignal(BaseButton.SignalName.Pressed);
+        EventChannel.Emit<DebuggerCaptureEvent>();
+        EmitMouseTap(toggle);
+        EventChannel.Emit<DebuggerCaptureEvent>();
+        EmitMouseTap(toggle);
+        AssertStopped("1 / 1 / 0 / 0");
+
+        capture.EmitSignal(BaseButton.SignalName.Pressed);
+        EventChannel.Emit<DebuggerCaptureEvent>();
+        capture.EmitSignal(BaseButton.SignalName.Pressed);
+        EventChannel.Emit<DebuggerCaptureEvent>();
+        overlay._Process(0.3d);
+        AssertStopped("1 / 1 / 0 / 0");
+
+        void AssertStopped(string expected)
+        {
+            Assert(capture.Text == "开始采集" && status.Text.StartsWith("已停止", StringComparison.Ordinal) &&
+                FindTreeItem(tree, 0, nameof(DebuggerCaptureEvent))?.GetText(2) == expected,
+                "停止后 Events 没有保留计数，或仍在采集");
+        }
+    }
+
+    private readonly struct DebuggerCaptureEvent : IEventMessage;
+
     private static void EmitMouseTap(Control control)
     {
         EmitMouseButton(control, pressed: true);

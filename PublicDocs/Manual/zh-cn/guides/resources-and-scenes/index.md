@@ -96,6 +96,8 @@ finally
 
 同一个 Key 和类型的并发异步请求共享同一个操作。异步期间对同一路径同步加载，或按另一种类型加载，会明确失败。操作会先从活动表移除，再恢复 `await` 后面的代码；因此完成后立即加载同一资源会得到新操作，并继续使用 Godot 自身缓存。
 
+如果玩家可以离开当前界面，使用 `await operation.WaitAsync(cancellationToken)` 结束该界面自己的等待。取消时会抛出 `OperationCanceledException`，同一资源的其他等待者仍可继续。若界面注册了进度回调，在 `finally` 中解除订阅。
+
 ## 5. 切换主内容场景
 
 ```csharp
@@ -113,7 +115,7 @@ catch (SceneChangeException exception)
 }
 ```
 
-SceneService 先完整加载、检查 PackedScene、实例化并挂入 SceneTree，成功后才更新 `CurrentScene`。提交前失败时旧场景保持不变。
+SceneService 先加载、检查并实例化 PackedScene，再挂入 SceneTree。目标在 `_Ready()` 等挂载回调返回后仍有效、未排队释放且位于根节点下，才可以成为 `CurrentScene`。挂载时失效会在 `Committing` 阶段失败，旧场景继续运行。
 
 `SceneChangeException.Phase` 区分 Loading、Instantiating 和 Committing。加载失败通常可重试或换资源；实例化与提交失败更可能表示场景内容或节点生命周期错误。诊断与恢复逻辑应读取该枚举，不要解析异常消息。
 
@@ -141,7 +143,7 @@ public override void _Process(double delta)
 
 - 资源缺失、类型错误或加载失败：`ResourceLoadException`。
 - 场景加载、实例化或挂载失败：`SceneChangeException`，其中保存目标 Key。
-- 调用方在提交前取消 `CancellationToken`：直接抛出 `OperationCanceledException`，旧场景保持不变；一旦开始同步提交，新场景不会再因该令牌回滚。
+- 调用方取消 `CancellationToken` 时，包括目标在 `_Ready()` 中触发取消的情况，框架会在写入 `CurrentScene` 前检查取消。此时直接抛出带原令牌的 `OperationCanceledException`，并保留旧场景。
 - SceneService 离树或框架关闭：未提交切换立即以直接包含 `OperationCanceledException` 的 SceneChangeException 结束；ResourceHub 的共享底层加载可能继续完成。
 - ResourceHub 关闭：未完成操作的等待方收到 `OperationCanceledException`；Godot 底层加载可能继续结束。
 

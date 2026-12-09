@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using Godot;
 using GoDo;
@@ -27,11 +28,12 @@ public sealed partial class ErrorHubRegression : Node
             Run("Reporter 异常隔离", VerifyReporterIsolation);
             Run("递归上报降级", VerifyRecursiveReportingFallback);
             Run("Fatal 只上报不退出", VerifyFatalDoesNotQuit);
+            Run("关闭期间拒绝新的后台报告并释放 Reporter", VerifyShutdownAdmission);
 #if DEBUG
             Run("后台队列满汇总", VerifyBackgroundQueueOverflow);
-            GD.Print($"[ErrorHubRegression] PASS ({_passed}/9)");
+            GD.Print($"[ErrorHubRegression] PASS ({_passed}/10)");
 #else
-            GD.Print($"[ErrorHubRegression] PASS ({_passed}/8)");
+            GD.Print($"[ErrorHubRegression] PASS ({_passed}/9)");
 #endif
             GetTree().Quit(0);
         }
@@ -242,6 +244,77 @@ public sealed partial class ErrorHubRegression : Node
         }
     }
 
+    private static void VerifyShutdownAdmission()
+    {
+        const string module = "ErrorHubShutdownRegression";
+        var pipeline = new ErrorHubPipeline();
+        pipeline.Initialize();
+        var reporter = new CountingReporter();
+        pipeline.AddReporter(reporter);
+        int observed = 0;
+        bool producerFinished = false;
+        pipeline.OnError += report =>
+        {
+            observed++;
+            if (report.Message != "accepted-first")
+                return;
+
+            var producer = new Thread(() =>
+            {
+                for (int i = 0; i < ErrorHubPipeline.MaxPendingReports; i++)
+                    pipeline.Report(ErrorLevel.Warning, "late-warning", module);
+                pipeline.Report(ErrorLevel.Fatal, "late-fatal", module);
+            }) { IsBackground = true };
+            producer.Start();
+            producerFinished = producer.Join(TimeSpan.FromSeconds(5));
+        };
+
+        var initial = new Thread(() =>
+        {
+            pipeline.Report(ErrorLevel.Warning, "accepted-first", module);
+            pipeline.Report(ErrorLevel.Warning, "accepted-second", module);
+        }) { IsBackground = true };
+        initial.Start();
+        Assert(initial.Join(TimeSpan.FromSeconds(5)), "后台生产者未及时提交预置报告");
+        AssertEqual(2, pipeline.PendingReportCount, "预置报告未进入队列");
+
+        using var output = new StringWriter();
+        TextWriter original = Console.Error;
+        try
+        {
+            Console.SetError(output);
+            pipeline.Shutdown();
+            pipeline.Shutdown();
+            pipeline.Report(ErrorLevel.Fatal, "stopped-fatal", module);
+        }
+        finally
+        {
+            Console.SetError(original);
+        }
+
+        Assert(producerFinished, "关闭期间后台生产者被阻塞");
+        AssertEqual(2, observed, "关闭期间新报告进入了监听链");
+        AssertEqual(2, reporter.Count, "关闭时未恰好分发两条已接收报告");
+        AssertEqual(1, reporter.DisposeCount, "重复关闭导致 Reporter 多次释放");
+        AssertEqual(0, pipeline.PendingReportCount, "关闭后仍有排队报告");
+        Assert(output.ToString().Contains("late-fatal", StringComparison.Ordinal), "关闭期间丢失 Fatal 降级输出");
+        Assert(output.ToString().Contains("stopped-fatal", StringComparison.Ordinal), "关闭后丢失 Fatal 降级输出");
+
+        var nextReporter = new CountingReporter();
+        bool rejectedReporter = false;
+        try { pipeline.AddReporter(nextReporter); }
+        catch (InvalidOperationException) { rejectedReporter = true; }
+        Assert(rejectedReporter, "关闭后仍能添加 Reporter");
+
+        pipeline.Initialize();
+        pipeline.AddReporter(nextReporter);
+        pipeline.Report(ErrorLevel.Warning, "restarted", module);
+        pipeline.Shutdown();
+        AssertEqual(2, observed, "重新启动后仍保留上一次的监听者");
+        AssertEqual(1, nextReporter.Count, "重新启动后未分发新报告或混入了旧报告");
+        AssertEqual(1, nextReporter.DisposeCount, "重新启动后 Reporter 没有正常释放");
+    }
+
 #if DEBUG
     private static void VerifyBackgroundQueueOverflow()
     {
@@ -301,10 +374,12 @@ public sealed partial class ErrorHubRegression : Node
         }
     }
 
-    private sealed class CountingReporter : IErrorReporter
+    private sealed class CountingReporter : IErrorReporter, IDisposable
     {
         public int Count { get; private set; }
+        public int DisposeCount { get; private set; }
         public void Report(in ErrorReport report) => Count++;
+        public void Dispose() => DisposeCount++;
     }
 
     private sealed class ThrowingReporter : IErrorReporter

@@ -9,7 +9,7 @@ namespace GoDoFramework.Verification;
 public sealed partial class SceneRegressionTarget : Node
 {
     internal static Action? ConstructedAction { get; set; }
-    internal static Action? ReadyAction { get; set; }
+    internal static Action<SceneRegressionTarget>? ReadyAction { get; set; }
 
     public SceneRegressionTarget()
     {
@@ -19,6 +19,6 @@ public sealed partial class SceneRegressionTarget : Node
     /// <inheritdoc />
     public override void _Ready()
     {
-        ReadyAction?.Invoke();
+        ReadyAction?.Invoke(this);
     }
 }

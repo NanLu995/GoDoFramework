@@ -31,7 +31,7 @@ public static class Services
             throw new ArgumentException($"服务必须按接口注册: {serviceType.FullName}", nameof(TService));
 
         if (!_registrations.TryAdd(serviceType, service))
-            throw new InvalidOperationException($"服务接口已注册: {serviceType.FullName}");
+            throw DuplicateRegistration(serviceType);
     }
 
     /// <summary>
@@ -93,6 +93,16 @@ public static class Services
 
         return _registrations.Remove(serviceType);
     }
+
+    internal static void VerifyUnregistered(Type serviceType)
+    {
+        MainThreadGuard.VerifyAccess();
+        if (_registrations.ContainsKey(serviceType))
+            throw DuplicateRegistration(serviceType);
+    }
+
+    private static InvalidOperationException DuplicateRegistration(Type serviceType) =>
+        new($"服务接口已注册: {serviceType.FullName}");
 
     internal static void Clear()
     {

@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/guides/save-settings-localization/index.md
-translation_source_hash: sha256:cf7aed834ff543d59bd41ad0f200a32b6f2c3a4f6c933dce2e477c63f07444ff
+translation_source_hash: sha256:d03777f9d33bec168037b72ee90bb4e4f2e03f4dc5b16a2c51b29d030a660753
 ---
 
 # Design Multi-Slot Saves, Cross-Platform Settings, and Localization
@@ -157,7 +157,12 @@ string count = localization.TranslatePlural(
     "INVENTORY.ITEM_COUNT",
     "INVENTORY.ITEM_COUNT_PLURAL",
     itemCount);
+string displayCount = localization.Format(count, itemCount);
 ```
+
+Use `{0}` in the translation to place the count. `Format` uses the player's chosen locale for numbers and dates. An invalid template throws `FormatException`. Check the placeholders for every language during content verification.
+
+When testing `{0:F2}` or `{0:MMMM}`, switch to the target language and disable pseudolocalization. Godot's pseudolocalization can alter characters inside these format placeholders.
 
 Do not use an English sentence as the key. Prefer Godot automatic translation for ordinary Controls. Refresh runtime-composed, cached, and non-Control text after `LocaleChangedEvent`.
 

@@ -8,7 +8,7 @@ namespace GoDoFramework.Verification;
 
 internal static class StateMachineRegressionCases
 {
-    internal const int ExpectedCount = 12;
+    internal const int ExpectedCount = 15;
 
     internal static int Run(Action<string> reportPass)
     {
@@ -18,6 +18,9 @@ internal static class StateMachineRegressionCases
         Run("正常切换顺序", VerifyChangeOrder);
         Run("相同实例重复切换", VerifyRepeatedState);
         Run("生命周期嵌套切换 FIFO", VerifyNestedChangeFifo);
+        Run("同步准入允许或拒绝切换", VerifyTransitionGuard);
+        Run("排队请求按执行时的状态判断", VerifyQueuedTransitionGuard);
+        Run("准入异常清理队列且保留活动状态", VerifyTransitionGuardFailure);
         Run("可选 Tick", VerifyOptionalTick);
         Run("正常 Dispose", VerifyDispose);
         Run("Enter 异常终止", VerifyEnterFailure);
@@ -131,6 +134,100 @@ internal static class StateMachineRegressionCases
             "Enter:C",
             "Exit:C",
             "Enter:D");
+    }
+
+    private static void VerifyTransitionGuard()
+    {
+        var context = new TestContext();
+        using var machine = CreateMachine(context);
+        var first = new TestState("A");
+        var second = new TestState("B");
+        int checks = 0;
+        machine.TransitionGuard = (guardContext, current, next) =>
+        {
+            checks++;
+            Assert(ReferenceEquals(guardContext, context), "准入判断没有收到原始上下文");
+            Assert(ReferenceEquals(current, first) && ReferenceEquals(next, second), "准入状态参数错误");
+            return checks == 2;
+        };
+
+        Assert(machine.Change(first) == StateChangeResult.Changed, "首次进入应直接成功");
+        Assert(machine.Change(first) == StateChangeResult.IgnoredSameState, "重复请求应被忽略");
+        Assert(checks == 0, "首次进入或重复请求执行了准入判断");
+        Assert(machine.Change(second) == StateChangeResult.Rejected, "准入拒绝没有返回 Rejected");
+        Assert(ReferenceEquals(machine.CurrentState, first) && !machine.IsFaulted, "拒绝改变了活动状态或故障状态");
+        AssertSequence(context.Log, "Enter:A");
+        Assert(machine.Change(second) == StateChangeResult.Changed, "准入允许后没有完成切换");
+        AssertSequence(context.Log, "Enter:A", "Exit:A", "Enter:B");
+    }
+
+    private static void VerifyQueuedTransitionGuard()
+    {
+        var context = new TestContext();
+        using var machine = new TestStateMachine(context, 3);
+        context.Machine = machine;
+        var first = new TestState("A");
+        var second = new TestState("B");
+        var third = new TestState("C");
+        var blocked = new TestState("Blocked");
+        var last = new TestState("D");
+        int rejections = 0;
+        machine.TransitionGuard = (_, current, next) =>
+        {
+            if (!ReferenceEquals(next, blocked))
+                return true;
+
+            rejections++;
+            Assert(ReferenceEquals(current, rejections == 1 ? third : last), "排队请求没有读取执行时的状态");
+            return false;
+        };
+        second.EnterAction = _ =>
+        {
+            Assert(machine.Change(third) == StateChangeResult.Queued, "请求没有入队");
+            Assert(machine.Change(blocked) == StateChangeResult.Queued, "排队时提前判断了准入");
+            Assert(machine.Change(last) == StateChangeResult.Queued, "后续请求没有入队");
+            Assert(machine.Change(blocked) == StateChangeResult.Queued, "达到切换上限后的拒绝用例没有入队");
+        };
+
+        machine.Change(first);
+        Assert(machine.Change(second) == StateChangeResult.Changed, "首个切换结果被排队拒绝覆盖");
+        Assert(rejections == 2 && !machine.IsFaulted, "拒绝的请求消耗了切换额度或终止了状态机");
+        AssertSequence(context.Log, "Enter:A", "Exit:A", "Enter:B", "Exit:B", "Enter:C", "Exit:C", "Enter:D");
+    }
+
+    private static void VerifyTransitionGuardFailure()
+    {
+        var context = new TestContext();
+        using var machine = CreateMachine(context);
+        var first = new TestState("A");
+        var second = new TestState("B");
+        var third = new TestState("C");
+        var pending = new TestState("Pending");
+        var failure = new TestLifecycleException("guard");
+        second.EnterAction = _ =>
+        {
+            machine.Change(third);
+            machine.Change(pending);
+        };
+        machine.TransitionGuard = (_, _, next) =>
+        {
+            if (!ReferenceEquals(next, third))
+                return true;
+
+            AssertThrows<InvalidOperationException>(() => machine.Change(pending), "准入判断允许重入切换");
+            AssertThrows<InvalidOperationException>(() => machine.Tick(1), "准入判断允许重入更新");
+            AssertThrows<InvalidOperationException>(machine.Dispose, "准入判断允许重入关闭");
+            throw failure;
+        };
+
+        machine.Change(first);
+        var thrown = AssertThrows<TestLifecycleException>(() => machine.Change(second), "准入异常没有传播");
+        Assert(ReferenceEquals(thrown, failure), "准入异常被替换");
+        Assert(ReferenceEquals(machine.CurrentState, second) && !machine.IsFaulted, "准入异常改变了最后的活动状态");
+        AssertSequence(context.Log, "Enter:A", "Exit:A", "Enter:B");
+        machine.TransitionGuard = null;
+        Assert(machine.Change(third) == StateChangeResult.Changed, "准入异常后不能重试");
+        AssertSequence(context.Log, "Enter:A", "Exit:A", "Enter:B", "Exit:B", "Enter:C");
     }
 
     private static void VerifyOptionalTick()
@@ -356,6 +453,8 @@ internal static class StateMachineRegressionCases
 
     private sealed class TestStateMachine : StateMachine<TestContext, TestState>
     {
+        public Func<TestContext, TestState, TestState, bool>? TransitionGuard { get; set; }
+
         public TestStateMachine(TestContext context) : base(context)
         {
         }
@@ -364,6 +463,9 @@ internal static class StateMachineRegressionCases
             : base(context, maxTransitionsPerChange)
         {
         }
+
+        protected override bool CanTransition(TestContext context, TestState currentState, TestState nextState) =>
+            TransitionGuard?.Invoke(context, currentState, nextState) ?? true;
     }
 
     private class TestState : IState<TestContext>

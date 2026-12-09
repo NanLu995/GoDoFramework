@@ -53,7 +53,13 @@ public static class ResourceHub
     /// </exception>
     /// <exception cref="ArgumentException"><paramref name="key"/> 未初始化。</exception>
     /// <exception cref="ResourceLoadException">资源不存在、Godot 加载失败或实际类型不匹配。</exception>
-    public static T Load<T>(ResourceKey key) where T : Resource
+    public static T Load<T>(ResourceKey key) where T : Resource =>
+        Load<T>(key, ResourceLoader.CacheMode.Reuse);
+
+    internal static T LoadUncached<T>(ResourceKey key) where T : Resource =>
+        Load<T>(key, ResourceLoader.CacheMode.IgnoreDeep);
+
+    private static T Load<T>(ResourceKey key, ResourceLoader.CacheMode cacheMode) where T : Resource
     {
         VerifyReady();
 #if DEBUG
@@ -70,7 +76,7 @@ public static class ResourceHub
                 $"资源正在异步加载，不能同时执行同步加载: {key.Value}");
         }
 
-        Resource? resource = ResourceLoader.Load(key.Value);
+        Resource? resource = ResourceLoader.Load(key.Value, cacheMode: cacheMode);
         if (resource is T typedResource)
         {
 #if DEBUG

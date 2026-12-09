@@ -4,7 +4,7 @@
 
 Config 为 Godot `Resource` 配置资产补充统一内容校验与只读键索引。资源定位、类型检查和 Godot 缓存仍由 ResourceHub 负责；Config 不建立第二套缓存，也不接入 GoDoRuntime 或 Services。
 
-首版不包含 CSV/JSON 导入、目录扫描、热重载、自动代码生成、远程配置和编辑器导入器。
+配置支持手动重读单个资产。CSV/JSON 导入、目录扫描、自动监听、自动代码生成、远程配置和编辑器导入器属于其他工具或扩展。
 
 ## 定义配置资源
 
@@ -40,6 +40,23 @@ EnemyCatalog catalog = ConfigHub.Load<EnemyCatalog>(key);
 
 首版只提供同步加载，必须在 ResourceHub 已由 GoDoRuntime 初始化后从 Godot 主线程调用。大型配置确实出现异步加载需求后，再基于 ResourceHub 的异步操作补充，不使用 `Task.Run` 绕开 Godot 生命周期。
 
+## 开发期重读候选
+
+保存资产后，在开发工具的“重读”操作中调用 `ConfigHub.LoadCandidate<T>(key)`。它通过 ResourceHub 同步重读该资源、子资源及外部依赖，并运行配置的 `Validate()`。例如，游戏层可先根据候选建立所需的索引，再替换当前引用。
+
+```csharp
+EnemyCatalog candidate = ConfigHub.LoadCandidate<EnemyCatalog>(key);
+var candidateTable = new ConfigTable<string, EnemyDefinition>(
+    candidate.Entries, entry => entry.Id, StringComparer.Ordinal);
+
+catalog = candidate;
+table = candidateTable;
+```
+
+- `ResourceLoadException` 和 `ConfigValidationException` 沿用正常加载的失败语义。调用方处理异常时仍能使用已经持有的配置和索引。
+- 重读使用 Godot 的 `CacheMode.IgnoreDeep`。候选由调用方持有，正常 `Load` 仍按 Godot 缓存行为取值。
+- 同一个资源键正在进行异步加载时，重读会拒绝。候选独立于缓存，开发期可按需重读，避免在帧循环中读取整个依赖链。
+
 ## 唯一键配置表
 
 ```csharp
@@ -67,10 +84,10 @@ if (table.TryGet("slime", out EnemyDefinition? slime))
 
 ## 实现与验证
 
-`Verification/Automated/ConfigRegression.tscn` 验证有效配置加载、无效配置异常上下文、缺失资源异常透传、ConfigTable 查询与比较器、缺失键、重复键和空项拒绝。成熟阶段见[模块状态](../../../../Docs/00_项目/模块状态.md)。
+`Verification/Automated/ConfigRegression.tscn` 验证有效配置加载、无效配置异常上下文、缺失资源异常透传、ConfigTable 查询与比较器、缺失键、重复键和空项拒绝，以及重读独立的配置与外部依赖、拒绝坏值、修复后重试和正常缓存保留。成熟阶段见[模块状态](../../../../Docs/00_项目/模块状态.md)。
 
 ```powershell
 & $env:GODOT_PATH --headless --path . Verification/Automated/ConfigRegression.tscn
 ```
 
-当前 runner 已通过 `dotnet build` 编译，并在项目声明的 Godot Mono Headless 版本中完成 6/6 项验证；成功退出码为 0，失败退出码为 1。
+当前 runner 的目标用例数为 7。可写测试配置使用独立的 `user://` 临时文件。成功退出码为 0，失败退出码为 1。

@@ -14,6 +14,7 @@ public sealed partial class PoolRegressionNode : Node, IPoolable
     public bool IsAcquired { get; private set; }
     public bool ThrowOnAcquire { get; set; }
     public bool ThrowOnRelease { get; set; }
+    public Action? AcquireAction { get; set; }
     public Action? ReleaseAction { get; set; }
 
     /// <inheritdoc />
@@ -24,6 +25,8 @@ public sealed partial class PoolRegressionNode : Node, IPoolable
 
         if (ThrowOnAcquire)
             throw new InvalidOperationException("NodePool Acquire 回归异常。");
+
+        AcquireAction?.Invoke();
     }
 
     /// <inheritdoc />

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Godot;
 
 #nullable enable
@@ -9,42 +10,45 @@ public sealed partial class GoDoRuntime : Node
 {
     private static readonly RuntimeModule[] Modules =
     [
-        new(ShutdownOrder.Scheduler,
-            static runtime => Services.Register<ISchedulerService>(runtime._schedulerService!),
+        CreateModule<ISchedulerService>(ShutdownOrder.Scheduler,
+            static runtime => runtime._schedulerService!,
             static runtime => StopService<ISchedulerService, SchedulerService>(ref runtime._schedulerService, static service => service.Shutdown())),
-        new(ShutdownOrder.Scene,
-            static runtime => Services.Register<ISceneService>(runtime._sceneService!),
+        CreateModule<ISceneService>(ShutdownOrder.Scene,
+            static runtime => runtime._sceneService!,
             static runtime => StopService<ISceneService, SceneService>(ref runtime._sceneService)),
-        new(ShutdownOrder.Camera,
-            static runtime => Services.Register<ICameraService>(runtime._cameraService = new CameraService()),
+        CreateModule<ICameraService>(ShutdownOrder.Camera,
+            static runtime => runtime._cameraService = new CameraService(),
             static runtime => StopService<ICameraService, CameraService>(ref runtime._cameraService, static service => service.Shutdown())),
-        new(ShutdownOrder.Input,
-            static runtime => Services.Register<IInputService>(runtime._inputService = new InputService()),
+        CreateModule<IInputService>(ShutdownOrder.Input,
+            static runtime => runtime._inputService = new InputService(),
             static runtime => StopService<IInputService, InputService>(ref runtime._inputService, static service => service.Shutdown())),
-        new(ShutdownOrder.InputRouter,
-            static runtime => Services.Register<IInputActionRouter>(runtime._inputActionRouter = new InputActionRouter(runtime._inputService!)),
+        CreateModule<IInputActionRouter>(ShutdownOrder.InputRouter,
+            static runtime => runtime._inputActionRouter = new InputActionRouter(runtime._inputService!),
             static runtime => StopService<IInputActionRouter, InputActionRouter>(ref runtime._inputActionRouter, static service => service.Shutdown())),
-        new(ShutdownOrder.Audio,
-            static runtime => Services.Register<IAudioService>(runtime._audioService!),
+        CreateModule<IAudioService>(ShutdownOrder.Audio,
+            static runtime => runtime._audioService!,
             static runtime => StopService<IAudioService, AudioService>(ref runtime._audioService)),
-        new(ShutdownOrder.Localization,
-            static runtime => Services.Register<ILocalizationService>(runtime._localizationService!),
+        CreateModule<ILocalizationService>(ShutdownOrder.Localization,
+            static runtime => runtime._localizationService!,
             static runtime => StopService<ILocalizationService, LocalizationService>(ref runtime._localizationService)),
-        new(ShutdownOrder.DataTable,
-            static runtime => Services.Register<IDataTableService>(runtime._dataTableService!),
+        CreateModule<IDataTableService>(ShutdownOrder.DataTable,
+            static runtime => runtime._dataTableService!,
             static runtime => StopService<IDataTableService, DataTableService>(ref runtime._dataTableService, static service => service.Shutdown())),
-        new(ShutdownOrder.UI,
-            static runtime => Services.Register<IUiService>(runtime._uiService!),
+        CreateModule<IUiService>(ShutdownOrder.UI,
+            static runtime => runtime._uiService!,
             static runtime => StopService<IUiService, UiService>(ref runtime._uiService)),
-        new(ShutdownOrder.Save,
-            static runtime => runtime.RegisterSaveServices(),
-            static runtime => runtime.StopSaveServices()),
-        new(ShutdownOrder.Settings,
-            static runtime => Services.Register<ISettingsService>(runtime._settingsService = new SettingsService(
-                runtime._audioService!, runtime._saveService!, runtime._localizationService!)),
+        CreateModule<ISaveService>(ShutdownOrder.Save,
+            static runtime => runtime._saveService = new SaveService(),
+            static runtime => StopService<ISaveService, SaveService>(ref runtime._saveService)),
+        CreateModule<ISaveMigrationService>(ShutdownOrder.SaveMigration,
+            static runtime => runtime._saveService!.Migration,
+            static runtime => runtime.StopSaveMigration()),
+        CreateModule<ISettingsService>(ShutdownOrder.Settings,
+            static runtime => runtime._settingsService = new SettingsService(
+                runtime._audioService!, runtime._saveService!, runtime._localizationService!, runtime._schedulerService!),
             static runtime => StopService<ISettingsService, SettingsService>(ref runtime._settingsService, static service => service.Shutdown())),
-        new(ShutdownOrder.Procedure,
-            static runtime => Services.Register<IProcedureService>(runtime._procedureService = new ProcedureService()),
+        CreateModule<IProcedureService>(ShutdownOrder.Procedure,
+            static runtime => runtime._procedureService = new ProcedureService(),
             static runtime => StopService<IProcedureService, ProcedureService>(ref runtime._procedureService, static service => service.Shutdown())),
     ];
 
@@ -57,6 +61,23 @@ public sealed partial class GoDoRuntime : Node
         static _ => ErrorHub.FlushPending(),
         static runtime => runtime.ReportFileLogFailures(),
     ];
+
+    private static RuntimeModule CreateModule<TContract>(
+        ShutdownOrder order, Func<GoDoRuntime, TContract> resolve, Action<GoDoRuntime> stop)
+        where TContract : class =>
+        new(typeof(TContract), order, runtime => Services.Register(resolve(runtime)), stop);
+
+    private static void VerifyServiceRegistrations()
+    {
+        var contracts = new HashSet<Type>(Modules.Length);
+        foreach (RuntimeModule module in Modules)
+        {
+            if (!contracts.Add(module.Contract))
+                throw new InvalidOperationException($"GoDoRuntime 模块清单重复声明服务接口: {module.Contract.FullName}");
+
+            Services.VerifyUnregistered(module.Contract);
+        }
+    }
 
     private static RuntimeModule[] GetShutdownModules()
     {
@@ -83,27 +104,13 @@ public sealed partial class GoDoRuntime : Node
         }
     }
 
-    private void RegisterSaveServices()
+    private void StopSaveMigration()
     {
-        _saveService = new SaveService();
-        Services.Register<ISaveService>(_saveService);
-        Services.Register<ISaveMigrationService>(_saveService.Migration);
-    }
+        if (_saveService is not { } save)
+            return;
 
-    private void StopSaveServices()
-    {
-        try
-        {
-            if (_saveService is { } save)
-            {
-                save.Migration.Shutdown();
-                Services.Unregister<ISaveMigrationService>(save.Migration);
-            }
-        }
-        finally
-        {
-            StopService<ISaveService, SaveService>(ref _saveService);
-        }
+        save.Migration.Shutdown();
+        Services.Unregister<ISaveMigrationService>(save.Migration);
     }
 
     private void UpdateInput()
@@ -129,6 +136,7 @@ public sealed partial class GoDoRuntime : Node
     }
 
     private readonly record struct RuntimeModule(
+        Type Contract,
         ShutdownOrder Order,
         Action<GoDoRuntime> Register,
         Action<GoDoRuntime> Stop);
@@ -138,6 +146,7 @@ public sealed partial class GoDoRuntime : Node
         Scheduler,
         Procedure,
         Settings,
+        SaveMigration,
         Save,
         UI,
         DataTable,

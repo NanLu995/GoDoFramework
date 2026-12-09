@@ -161,9 +161,9 @@ internal static class BaseDataTables
         1,
         new DataTableDefinition[]
         {
-            new DataTableDefinition("ItemCategory", "ItemCategory.gdtb", DataTableLoader.LoadItemCategory),
-            new DataTableDefinition("Reward", "Reward.gdtb", DataTableLoader.LoadReward),
-            new DataTableDefinition("Item", "Item.gdtb", DataTableLoader.LoadItem)
+            DataTableDefinition.WithPayloadHash("ItemCategory", "ItemCategory.gdtb", DataTableLoader.LoadItemCategory),
+            DataTableDefinition.WithPayloadHash("Reward", "Reward.gdtb", DataTableLoader.LoadReward),
+            DataTableDefinition.WithPayloadHash("Item", "Item.gdtb", DataTableLoader.LoadItem)
         });
 
     internal static bool IsLoaded => Services.Get<IDataTableService>().IsLoaded(DataSetId);
@@ -204,9 +204,11 @@ internal static class DataTableLoader
     private const int MaxUncompressedPayloadBytes = 512 * 1024 * 1024;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
-    internal static ItemCategoryTable LoadItemCategory(string path)
+    internal static ItemCategoryTable LoadItemCategory(string path) => LoadItemCategory(path, default);
+
+    internal static ItemCategoryTable LoadItemCategory(string path, ReadOnlyMemory<byte> manifestPayloadHash)
     {
-        using ReaderContext context = Open(path, "ItemCategory", 1, 5);
+        using ReaderContext context = Open(path, "ItemCategory", 1, 5, manifestPayloadHash);
         var rows = new ItemCategoryRow[context.RowCount];
         var bitmap = new byte[1];
         for (int index = 0; index < rows.Length; index++)
@@ -224,9 +226,11 @@ internal static class DataTableLoader
         return new ItemCategoryTable(rows, indices);
     }
 
-    internal static RewardTable LoadReward(string path)
+    internal static RewardTable LoadReward(string path) => LoadReward(path, default);
+
+    internal static RewardTable LoadReward(string path, ReadOnlyMemory<byte> manifestPayloadHash)
     {
-        using ReaderContext context = Open(path, "Reward", 1, 7);
+        using ReaderContext context = Open(path, "Reward", 1, 7, manifestPayloadHash);
         var rows = new RewardRow[context.RowCount];
         var bitmap = new byte[1];
         for (int index = 0; index < rows.Length; index++)
@@ -246,9 +250,11 @@ internal static class DataTableLoader
         return new RewardTable(rows, indices);
     }
 
-    internal static ItemTable LoadItem(string path)
+    internal static ItemTable LoadItem(string path) => LoadItem(path, default);
+
+    internal static ItemTable LoadItem(string path, ReadOnlyMemory<byte> manifestPayloadHash)
     {
-        using ReaderContext context = Open(path, "Item", 1, 10);
+        using ReaderContext context = Open(path, "Item", 1, 10, manifestPayloadHash);
         var rows = new ItemRow[context.RowCount];
         var bitmap = new byte[2];
         for (int index = 0; index < rows.Length; index++)
@@ -271,7 +277,8 @@ internal static class DataTableLoader
         return new ItemTable(rows, indices);
     }
 
-    private static ReaderContext Open(string path, string tableId, ushort schemaVersion, ushort fieldCount)
+    private static ReaderContext Open(
+        string path, string tableId, ushort schemaVersion, ushort fieldCount, ReadOnlyMemory<byte> manifestPayloadHash)
     {
         using GodotFileAccess? file = GodotFileAccess.Open(path, GodotFileAccess.ModeFlags.Read);
         if (file == null)
@@ -311,6 +318,9 @@ internal static class DataTableLoader
         if (uncompressedSize > MaxUncompressedPayloadBytes)
             throw new InvalidDataException("DataTable payload 超过读取上限。");
         byte[] expectedHash = variableHeaderReader.ReadBytes(32);
+        if (!manifestPayloadHash.IsEmpty &&
+            !CryptographicOperations.FixedTimeEquals(manifestPayloadHash.Span, expectedHash))
+            throw new InvalidDataException($"DataTable payload 摘要与 Manifest 不匹配：{tableId}。");
         long storedPayloadLength = checked((long)(fileLength - file.GetPosition()));
         byte[] storedPayload = ReadFileExactly(file, storedPayloadLength, path);
 
