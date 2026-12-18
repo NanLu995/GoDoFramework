@@ -1,6 +1,6 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/getting-started/index.md
-translation_source_hash: sha256:00c2159d7031a1ecbd826ae9272b4577cade4a8b44f7a504fcaa1eae7fc61a42
+translation_source_hash: sha256:d3d016bbca3fcba384f18616b3f561173e3826ce2d92f4fd7c81a026cbaa3a5e
 ---
 
 # Quick start: build a runnable game skeleton
@@ -20,7 +20,7 @@ After this path, use the [module guides](../guides/index.md) to explore the capa
 
 ## Prerequisites
 
-- Godot 4.7.0 or later in the 4.x .NET line; GoDoFramework 0.8.0 is verified through Godot 4.7.2.
+- Godot 4.7.0 or later in the 4.x .NET line; GoDoFramework 0.9.0 is verified through Godot 4.7.2.
 - A usable C# solution that has completed at least one Debug build.
 - .NET 10 for the target project, including Android builds.
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0
+
+- GoDoRuntime 支持等待就绪、显式异步停止和向 Godot 主线程投递操作。启动失败时会回滚已装配的服务，停止时会清理 UI 根节点和待处理操作。
+- 新增 `ObservableValue<T>`、`ScenePauseController` 和带超时的 Scheduler 事件等待。Settings 增加 Windows 显示设置的限时试用与回退，Localization 增加动态文本格式化。
+- 改进场景挂载失败时的恢复、UI 作用域的复用安全，以及资源加载合并下单个等待者的取消。GUIDE 适配层支持冲突绑定互换，并修复按 Esc 取消重绑定时的空引用。
+- Save 增加 Windows 槽位文件名别名保护。DataTable 在混用不同生成批次的数据时会拒绝发布数据集，调用方修正文件后可重试。
+- 工作台升级至 .NET 10。Godot 最低兼容版本为 4.7.0，最高已验证版本为 4.7.2。Windows 托管导出已验证，完整游戏的 Windows Native AOT 导出运行仍待验证。
+
 ## 0.8.0
 
 - Debugger 紧凑 FPS 入口支持鼠标与单指拖动，使用移动阈值避免误展开；折叠入口与展开面板分别保留运行期位置，并在视口边缘自动调整完整面板的位置与尺寸。

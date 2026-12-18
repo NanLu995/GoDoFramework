@@ -1,13 +1,13 @@
 ---
 translation_of: PublicDocs/Manual/zh-cn/index.md
-translation_source_hash: sha256:d168da5a6749bf28156beafbb165db097850da7fbe0b7f48c15e14514f75b577
+translation_source_hash: sha256:91455ffa4142a83cd0cd7969a0916b86ffc9c035a0a4384000217596c3484e3c
 ---
 
 # GoDoFramework Manual
 
 GoDoFramework provides reusable game flow, scenes, UI, audio, input, data, and diagnostics for Godot 4.x C# projects. It does not replace gameplay code or native Godot nodes; it defines lifecycle, failure, and collaboration boundaries for the shared systems that become difficult as a project grows.
 
-This manual covers GoDoFramework 0.8.0. It requires Godot 4.7.0 .NET or later, with regression coverage through Godot 4.7.2 .NET. A newer Godot 4.x release triggers an unverified-version warning; complete your own build, automated tests, and critical-scene regression before shipping. See [Install, Upgrade, and Uninstall](getting-started/install-upgrade-uninstall.md) for installation and upgrade boundaries.
+This manual covers GoDoFramework 0.9.0. It requires Godot 4.7.0 .NET or later, with regression coverage through Godot 4.7.2 .NET. A newer Godot 4.x release triggers an unverified-version warning; complete your own build, automated tests, and critical-scene regression before shipping. See [Install, Upgrade, and Uninstall](getting-started/install-upgrade-uninstall.md) for installation and upgrade boundaries.
 
 ## Choose a reading path
 
