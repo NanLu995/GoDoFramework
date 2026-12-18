@@ -83,12 +83,14 @@ public sealed partial class GoDoRuntime : Node
     /// <summary>等待长期服务注册完成且 GoDoUI 已挂到场景树根节点。</summary>
     /// <param name="cancellationToken">只取消本次等待，其他等待者和框架启动继续执行。</param>
     /// <returns>启动成功时完成。启动失败时在回滚后传递原始异常，未就绪即关闭时取消。</returns>
+    /// <remarks>启动结果在同一实例内保持有效。实例停止后再次等待，仍会得到原先的启动结果。宿主应单独管理退出期间对服务的访问。</remarks>
     public Task WaitUntilReadyAsync(CancellationToken cancellationToken = default) =>
         _ready.Task.WaitAsync(cancellationToken);
 
     /// <summary>在 Godot 主线程请求关闭框架。业务收尾应先完成，再等待此方法后退出场景树。</summary>
-    /// <returns>本实例共享的关闭任务，在清理及框架 UI 根退树后完成。若清理步骤失败，任务汇总并传递异常。</returns>
+    /// <returns>本实例共享的关闭任务，在清理及框架 UI 根退树后完成。若清理步骤失败，任务在尝试其余步骤后以 <see cref="AggregateException"/> 失败。</returns>
     /// <exception cref="InvalidOperationException">在运行时入树前或从 Godot 主线程以外请求关闭。</exception>
+    /// <remarks>主动停止后，Autoload 由宿主随场景树释放。业务保存等需要使用框架服务的操作应在请求停止前完成。</remarks>
     public Task StopAsync()
     {
         if (_mainThreadId != System.Environment.CurrentManagedThreadId)

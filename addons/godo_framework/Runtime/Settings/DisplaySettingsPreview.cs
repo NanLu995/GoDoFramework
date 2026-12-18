@@ -6,6 +6,7 @@ using Godot;
 namespace GoDo;
 
 /// <summary>一次 Windows 主窗口设置试用。通过 <see cref="ISettingsService.BeginDisplayPreview"/> 获取，只能在 Godot 主线程操作。</summary>
+/// <remarks>超时、所属节点退出场景树或所属 CanvasItem 隐藏时，服务会尝试恢复试用之前的实际窗口状态。试用结束后，此句柄不能再确认或取消。</remarks>
 public sealed class DisplaySettingsPreview
 {
     private SettingsService? _service;
@@ -19,6 +20,7 @@ public sealed class DisplaySettingsPreview
     }
 
     /// <summary>距离超时的真实秒数，试用到期或结束后为 0。</summary>
+    /// <remarks>返回 0 表示确认期限已过或句柄已结束。恢复窗口的操作由服务在主线程执行。</remarks>
     /// <exception cref="InvalidOperationException">当前不在 Godot 主线程。</exception>
     public double RemainingSeconds
     {

@@ -8,6 +8,7 @@
       "manual_pages": [
         "getting-started/index.md",
         "getting-started/install-upgrade-uninstall.md",
+        "getting-started/upgrade-to-0.9.md",
         "guides/resources-and-scenes/index.md"
       ],
       "api_reference_status": "verified",
@@ -19,6 +20,7 @@
       "reason": "首个游戏流程教程覆盖等待框架就绪、进入业务流程、主动停止和异常处理。服务指南覆盖启动接口冲突、后台结果回到主线程，以及排队取消和关闭语义。",
       "manual_pages": [
         "getting-started/first-procedure.md",
+        "getting-started/upgrade-to-0.9.md",
         "guides/services-and-events/index.md"
       ],
       "api_reference_status": "verified",

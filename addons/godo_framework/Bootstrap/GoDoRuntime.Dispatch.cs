@@ -23,6 +23,7 @@ public sealed partial class GoDoRuntime
     /// Runtime 尚未就绪或已停止时，任务以 <see cref="InvalidOperationException"/> 失败。
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="action"/> 为 null。</exception>
+    /// <remarks>延后执行时，动作应先确认目标节点或视图仍由当前业务流程拥有，再应用后台结果。</remarks>
     public Task InvokeOnMainThreadAsync(Action action, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(action);

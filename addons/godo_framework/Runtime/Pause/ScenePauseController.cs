@@ -49,7 +49,7 @@ public sealed partial class ScenePauseController : Node
 
     /// <summary>持有一次全局暂停，直至释放令牌、Owner 退树或控制器退出。</summary>
     /// <param name="owner">可选的同树节点。省略时由调用方负责释放令牌。</param>
-    /// <returns>可重复释放的令牌。最后一次暂停结束时恢复首次请求前的场景树状态。</returns>
+    /// <returns>可重复释放的令牌。活动令牌须在 Godot 主线程释放。最后一个令牌失效时恢复首次请求前的场景树状态。</returns>
     /// <exception cref="ArgumentException"><paramref name="owner"/> 已失效、即将删除或不在同一棵场景树。</exception>
     /// <exception cref="InvalidOperationException">不在 Godot 主线程，或控制器未处于活动状态。</exception>
     public IDisposable Acquire(Node? owner = null)

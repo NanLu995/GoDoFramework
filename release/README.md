@@ -23,6 +23,13 @@
 python Verification/release_gate.py --godot $env:GODOT_PATH
 ```
 
+如果干净副本尚未生成 DataTable 的导出测试夹具，门禁会在 `datatable-export-plugin` 阶段提示缺少 `export-targets`。确认此前阶段已经通过，再在隔离副本中生成夹具并继续。原型验证会生成临时 C# 文件，因此应在 Debug 构建和工作台回归后执行。
+
+```powershell
+python Verification/Experimental/DataTable/verify_prototype.py
+python Verification/release_gate.py --godot $env:GODOT_PATH --stage datatable-export-plugin --stage release-build --stage docs --stage api-compatibility --stage packages --stage package-lifecycle --stage datatable-export-release
+```
+
 默认执行全部阶段，任一阶段失败后立即停止并返回非零退出码。排查单项失败时可重复传入 `--stage`；阶段名称和执行顺序可通过 `python Verification/release_gate.py --list-stages` 查看：
 
 ```powershell

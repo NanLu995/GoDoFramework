@@ -6,6 +6,7 @@
       "pages": [
         "getting-started/index.md",
         "getting-started/install-upgrade-uninstall.md",
+        "getting-started/upgrade-to-0.9.md",
         "getting-started/first-procedure.md",
         "getting-started/first-scene.md",
         "getting-started/first-ui.md",
