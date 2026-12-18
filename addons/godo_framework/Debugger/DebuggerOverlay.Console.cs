@@ -781,19 +781,6 @@ public sealed partial class DebuggerOverlay : CanvasLayer
                 _consoleErrorVersion++;
             }
         }
-
-        private void BeginSection(string title)
-        {
-            if (_overlay._textBuilder.Length > 0)
-                _overlay._textBuilder.Append('\n');
-            _overlay._textBuilder.Append(title);
-        }
-
-        private void AppendSection(string title)
-        {
-            BeginSection(title);
-            _overlay._textBuilder.AppendLine();
-        }
     }
 }
 #endif
